@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { ChildProcess } from "child_process";
+import type { ChildProcess } from "child_process";
 import express from "express";
 import fs from "fs";
 import multer from "multer";
@@ -14,14 +14,14 @@ import {
   testSingleKeySlot,
   transcribeAudioFile,
   translateSubtitleSegments,
-} from "./server/aiService";
+} from "./server/aiService.ts";
 import {
   clearAllKeySlots,
   clearKeySlot,
   getKeyPoolState,
   hasAnyConfiguredKey,
   updateKeyPoolConfig,
-} from "./server/keyPoolService";
+} from "./server/keyPoolService.ts";
 import {
   adjustWavSpeedAndOffset,
   buildAssContent,
@@ -33,7 +33,7 @@ import {
   mixTimedWavClips,
   probeVideo,
   renderFinalVideo,
-} from "./server/ffmpegService";
+} from "./server/ffmpegService.ts";
 import {
   appendProjectLog,
   deleteProjectFolder,
@@ -47,14 +47,14 @@ import {
   sanitizeFolderName,
   saveProjectSettings,
   TEMP_UPLOADS,
-} from "./server/storage";
-import {
+} from "./server/storage.ts";
+import type {
   EngineSettings,
   ProjectRecord,
   RenderOptions,
   SubtitleSegment,
   SubtitleStyle,
-} from "./server/types";
+} from "./server/types.ts";
 import { ThinkingLevel } from "@google/genai";
 
 const __filename = fileURLToPath(import.meta.url);

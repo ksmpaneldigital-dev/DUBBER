@@ -1,13 +1,13 @@
 import fs from "fs";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
-import { EngineSettings, StoryRecapData, SubtitleSegment } from "./types";
+import type { EngineSettings, StoryRecapData, SubtitleSegment } from "./types.ts";
 import {
   getOrderedKeyCandidates,
   getSingleSlotCandidate,
-  KeyCandidate,
+  type KeyCandidate,
   markKeyFailure,
   markKeySuccess,
-} from "./keyPoolService";
+} from "./keyPoolService.ts";
 
 function createAiClientForKey(apiKey: string, apiVersion?: string): GoogleGenAI {
   return new GoogleGenAI({

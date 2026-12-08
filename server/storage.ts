@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { ProjectRecord } from "./types";
+import type { ProjectRecord } from "./types.ts";
 
 export const OUTPUT_ROOT = path.resolve(process.cwd(), "KIKSMA_OUTPUT");
 export const TEMP_UPLOADS = path.resolve(process.cwd(), "tmp_uploads");

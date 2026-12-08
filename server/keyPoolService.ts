@@ -1,4 +1,4 @@
-import { ApiKeySlotPublic, KeyPoolState, KeyRotationMode } from "./types";
+import type { ApiKeySlotPublic, KeyPoolState, KeyRotationMode } from "./types.ts";
 
 interface ApiKeySlotInternal {
   slot: number; // 1..10

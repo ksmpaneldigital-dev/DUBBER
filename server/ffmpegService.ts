@@ -1,8 +1,8 @@
-import { ChildProcess, execFile, spawn } from "child_process";
+import { type ChildProcess, execFile, spawn } from "child_process";
 import fs from "fs";
 import path from "path";
 import { promisify } from "util";
-import { RenderOptions, SubtitleSegment, SubtitleStyle } from "./types";
+import type { RenderOptions, SubtitleSegment, SubtitleStyle } from "./types.ts";
 
 const execFileAsync = promisify(execFile);
 
