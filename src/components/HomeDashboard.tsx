@@ -17,6 +17,7 @@ interface HomeDashboardProps {
   projects: ProjectRecord[];
   providerStatus: ProviderStatus | null;
   onTriggerImport: () => void;
+  onOpenDriveModal?: () => void;
   onOpenStudio: (subTab: StudioSubTab) => void;
   onNavigate: (tab: NavTab) => void;
   onSelectProject: (projectId: string, goToStudio?: StudioSubTab) => void;
@@ -27,6 +28,7 @@ export function HomeDashboard({
   projects,
   providerStatus,
   onTriggerImport,
+  onOpenDriveModal,
   onOpenStudio,
   onNavigate,
   onSelectProject,
@@ -113,6 +115,16 @@ export function HomeDashboard({
               <FolderPlus className="h-4 w-4" />
               <span>{copy.startNew}</span>
             </button>
+            {onOpenDriveModal && (
+              <button
+                type="button"
+                onClick={onOpenDriveModal}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-cyan-400/40 bg-[#15243D] px-4 py-2.5 text-sm font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/20 hover:text-white whitespace-nowrap"
+              >
+                <HardDrive className="h-4 w-4 text-cyan-400" />
+                <span>{uiLang === "km" ? "Google Drive / Picker" : "Import from Drive"}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onNavigate("projects")}

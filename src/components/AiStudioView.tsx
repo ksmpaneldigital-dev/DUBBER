@@ -4,6 +4,7 @@ import {
   Captions,
   Check,
   Clapperboard,
+  CloudUpload,
   Download,
   Film,
   Languages,
@@ -16,6 +17,7 @@ import {
   Volume2,
 } from "lucide-react";
 import { TARGET_LANGUAGES, UI_COPY, VOICE_CATALOG } from "../i18n/strings";
+import { exportProjectFileToDrive } from "../services/googleDrive";
 import {
   EngineSettings,
   ProjectRecord,
@@ -27,6 +29,7 @@ import {
   UiLang,
 } from "../types";
 import { fetchJsonWithRetry } from "../utils/safeFetchJson";
+import { GoogleSignInButton } from "./GoogleSignInButton";
 
 interface AiStudioViewProps {
   uiLang: UiLang;
@@ -39,6 +42,9 @@ interface AiStudioViewProps {
   settings: EngineSettings;
   onGoToProjects: () => void;
   onJobStarted?: () => void;
+  driveAccessToken?: string | null;
+  onRequestGoogleSignIn?: () => Promise<void>;
+  onDriveExported?: (project: ProjectRecord, driveFileId: string) => void;
 }
 
 const RECAP_STYLES = [
@@ -60,6 +66,9 @@ export function AiStudioView({
   settings,
   onGoToProjects,
   onJobStarted,
+  driveAccessToken = null,
+  onRequestGoogleSignIn,
+  onDriveExported,
 }: AiStudioViewProps) {
   const copy = UI_COPY[uiLang];
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -96,12 +105,46 @@ export function AiStudioView({
   // Subtitle saving indicator
   const [subSaved, setSubSaved] = useState(false);
 
+  // Explicit Google Drive export confirmation state
+  const [driveExportModal, setDriveExportModal] = useState<{
+    project: ProjectRecord;
+    filename: string;
+  } | null>(null);
+  const [driveUploading, setDriveUploading] = useState(false);
+
   const activeRecap = activeProject?.recap || standaloneRecap;
 
   function notifySuccess(msg: string) {
     setSuccessMsg(msg);
     setErrorMsg(null);
     setTimeout(() => setSuccessMsg(null), 3200);
+  }
+
+  async function handleConfirmDriveUpload() {
+    if (!driveExportModal || !driveAccessToken) return;
+    setDriveUploading(true);
+    setErrorMsg(null);
+    try {
+      const uploaded = await exportProjectFileToDrive(
+        driveAccessToken,
+        driveExportModal.project.id,
+        driveExportModal.filename
+      );
+      onDriveExported?.(driveExportModal.project, uploaded.id);
+      notifySuccess(
+        uiLang === "km"
+          ? `បានបញ្ជូន "${uploaded.name}" ទៅ Google Drive រួចរាល់!`
+          : `Saved "${uploaded.name}" to your Google Drive!`
+      );
+      setDriveExportModal(null);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to save file to Google Drive."
+      );
+      setDriveExportModal(null);
+    } finally {
+      setDriveUploading(false);
+    }
   }
 
   async function runApiStep(
@@ -657,17 +700,34 @@ export function AiStudioView({
                     </label>
 
                     {activeProject.files.dubbedVideo && (
-                      <a
-                        href={`/api/projects/${activeProject.id}/files/${encodeURIComponent(
-                          activeProject.files.dubbedVideo
-                        )}?download=1`}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 px-3 py-1.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/30"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        <span>
-                          {uiLang === "km" ? "ទាញយក MP4" : "Download MP4"}
-                        </span>
-                      </a>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a
+                          href={`/api/projects/${activeProject.id}/files/${encodeURIComponent(
+                            activeProject.files.dubbedVideo
+                          )}?download=1`}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 px-3 py-1.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/30"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          <span>
+                            {uiLang === "km" ? "ទាញយក MP4" : "Download MP4"}
+                          </span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDriveExportModal({
+                              project: activeProject,
+                              filename: activeProject.files.dubbedVideo!,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25"
+                        >
+                          <CloudUpload className="h-3.5 w-3.5" />
+                          <span>
+                            {uiLang === "km" ? "រក្សាទុកក្នុង Drive" : "Save to Drive"}
+                          </span>
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -1704,9 +1764,88 @@ export function AiStudioView({
                       : "Render Final MP4"}
                   </span>
                 </button>
+
+                {(activeProject.files.dubbedVideo || activeProject.files.recapVideo) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const fname =
+                        activeProject.files.dubbedVideo ||
+                        activeProject.files.recapVideo;
+                      if (fname) {
+                        setDriveExportModal({
+                          project: activeProject,
+                          filename: fname,
+                        });
+                      }
+                    }}
+                    className="flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-4 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25"
+                  >
+                    <CloudUpload className="h-4 w-4" />
+                    <span>
+                      {uiLang === "km"
+                        ? "រក្សាទុកវីដេអូទៅ Google Drive"
+                        : "Save Rendered MP4 to Google Drive"}
+                    </span>
+                  </button>
+                )}
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Explicit Confirmation Modal for Saving Rendered File to Google Drive */}
+      {driveExportModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-[#1E3252] bg-[#0D182C] p-5 space-y-4">
+            <div className="flex items-center gap-2.5 border-b border-[#1E3252] pb-3">
+              <CloudUpload className="h-5 w-5 text-cyan-400" />
+              <h3 className="text-sm font-bold text-white">
+                {uiLang === "km"
+                  ? "បញ្ជាក់ការផ្ទុកទៅ Google Drive"
+                  : "Confirm Upload to Google Drive"}
+              </h3>
+            </div>
+            <p className="text-xs leading-relaxed text-slate-300">
+              {uiLang === "km"
+                ? `តើអ្នកចង់ផ្ទុកឯកសារ "${driveExportModal.filename}" ទៅកាន់ Google Drive របស់អ្នកដែរឬទេ?`
+                : `Upload "${driveExportModal.filename}" to your Google Drive?`}
+            </p>
+            {!driveAccessToken ? (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-2.5">
+                <p className="text-[11px] text-amber-200">
+                  {uiLang === "km"
+                    ? "សូមចូលគណនី Google ជាមុនសិន ដើម្បីរក្សាទុកទៅ Google Drive។"
+                    : "Sign in with Google first to authorize uploading to Google Drive."}
+                </p>
+                {onRequestGoogleSignIn && (
+                  <GoogleSignInButton onClick={() => void onRequestGoogleSignIn()} />
+                )}
+              </div>
+            ) : null}
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={driveUploading}
+                onClick={() => setDriveExportModal(null)}
+                className="rounded-xl border border-[#243B61] bg-[#15243D] px-4 py-2 text-xs font-semibold text-slate-200 hover:text-white"
+              >
+                Cancel
+              </button>
+              {driveAccessToken && (
+                <button
+                  type="button"
+                  disabled={driveUploading}
+                  onClick={() => void handleConfirmDriveUpload()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  {driveUploading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>Confirm Upload</span>
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

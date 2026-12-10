@@ -1,0 +1,269 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Shared Hardened Primitives
+    // ------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function hasUserProfile(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // ------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // ------------------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.displayName is string
+        && data.displayName.size() <= 120
+        && data.photoURL is string
+        && data.photoURL.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEnginePreferences(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'renderingProfile',
+          'targetLanguage',
+          'translationMode',
+          'qualityMode',
+          'gpuHardwareAcceleration',
+          'speakingSpeed',
+          'audioOffsetMs',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'renderingProfile',
+          'targetLanguage',
+          'translationMode',
+          'qualityMode',
+          'gpuHardwareAcceleration',
+          'speakingSpeed',
+          'audioOffsetMs',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.renderingProfile is string
+        && data.renderingProfile.size() <= 32
+        && data.renderingProfile in ['balanced_cpu', 'speed_gpu', 'high_quality_cpu']
+        && data.targetLanguage is string
+        && data.targetLanguage.size() >= 2
+        && data.targetLanguage.size() <= 16
+        && data.targetLanguage.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.translationMode is string
+        && data.translationMode.size() <= 24
+        && data.translationMode in ['direct', 'natural', 'condense', 'context', 'recap']
+        && data.qualityMode is string
+        && data.qualityMode.size() <= 16
+        && data.qualityMode in ['lite', 'standard', 'high']
+        && data.gpuHardwareAcceleration is bool
+        && data.speakingSpeed is number
+        && data.speakingSpeed >= 0.5
+        && data.speakingSpeed <= 2.0
+        && data.audioOffsetMs is number
+        && data.audioOffsetMs >= -2000
+        && data.audioOffsetMs <= 2000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSavedProject(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'folderName',
+          'sourceLanguage',
+          'targetLanguage',
+          'status',
+          'progress',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'folderName',
+          'sourceLanguage',
+          'targetLanguage',
+          'status',
+          'progress',
+          'driveSourceFileId',
+          'driveExportFileId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 200
+        && data.folderName is string
+        && data.folderName.size() >= 1
+        && data.folderName.size() <= 100
+        && data.folderName.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.sourceLanguage is string
+        && data.sourceLanguage.size() >= 1
+        && data.sourceLanguage.size() <= 40
+        && data.targetLanguage is string
+        && data.targetLanguage.size() >= 2
+        && data.targetLanguage.size() <= 16
+        && data.targetLanguage.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.status is string
+        && data.status.size() <= 32
+        && data.status in [
+          'Waiting',
+          'Extracting Audio',
+          'Transcribing',
+          'Translating',
+          'Generating Voice',
+          'Synchronizing',
+          'Rendering',
+          'Completed',
+          'Failed',
+          'Cancelled'
+        ]
+        && data.progress is number
+        && data.progress >= 0
+        && data.progress <= 100
+        && (!('driveSourceFileId' in data) || (data.driveSourceFileId is string && data.driveSourceFileId.size() <= 160))
+        && (!('driveExportFileId' in data) || (data.driveExportFileId is string && data.driveExportFileId.size() <= 160))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // /users/{userId} (Owner-Only Profile, No PII)
+    // ------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isVerified()
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerified()
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']);
+      allow delete: if false;
+
+      // /users/{userId}/preferences/{prefId}
+      match /preferences/{prefId} {
+        allow get: if isValidId(userId) && isValidId(prefId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(prefId)
+          && isVerified()
+          && isOwner(userId)
+          && isValidEnginePreferences(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && hasUserProfile(userId);
+        allow update: if isValidId(userId)
+          && isValidId(prefId)
+          && isVerified()
+          && isOwner(userId)
+          && isValidEnginePreferences(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'renderingProfile',
+            'targetLanguage',
+            'translationMode',
+            'qualityMode',
+            'gpuHardwareAcceleration',
+            'speakingSpeed',
+            'audioOffsetMs',
+            'updatedAt'
+          ])
+          && hasUserProfile(userId);
+        allow delete: if isValidId(userId) && isValidId(prefId) && isOwner(userId);
+      }
+
+      // /users/{userId}/savedProjects/{projectId}
+      match /savedProjects/{projectId} {
+        allow get: if isValidId(userId) && isValidId(projectId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(projectId)
+          && isVerified()
+          && isOwner(userId)
+          && isValidSavedProject(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasUserProfile(userId);
+        allow update: if isValidId(userId)
+          && isValidId(projectId)
+          && isVerified()
+          && isOwner(userId)
+          && isValidSavedProject(incoming(), userId)
+          && existing().status != 'Completed'
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().status == existing().status
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'title',
+                'folderName',
+                'driveSourceFileId',
+                'driveExportFileId',
+                'updatedAt'
+              ]))
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'sourceLanguage',
+              'targetLanguage',
+              'status',
+              'progress',
+              'driveExportFileId',
+              'updatedAt'
+            ])
+          )
+          && hasUserProfile(userId);
+        allow delete: if isValidId(userId) && isValidId(projectId) && isOwner(userId);
+      }
+    }
+  }
+}

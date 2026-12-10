@@ -1,14 +1,19 @@
 import { useEffect, useState } from "react";
+import { User } from "firebase/auth";
 import {
   Bell,
   CheckCircle2,
   ClipboardPaste,
+  Cloud,
   Cpu,
   Eye,
   EyeOff,
+  FolderSearch,
   Gauge,
+  HardDrive,
   KeyRound,
   Loader2,
+  LogOut,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -33,6 +38,7 @@ import {
 } from "../types";
 import { BrowserNotificationPermission } from "../utils/notifications";
 import { fetchJsonWithRetry } from "../utils/safeFetchJson";
+import { GoogleSignInButton } from "./GoogleSignInButton";
 
 interface SettingsViewProps {
   uiLang: UiLang;
@@ -45,6 +51,16 @@ interface SettingsViewProps {
   notificationPermission: BrowserNotificationPermission;
   onRequestNotificationPermission: () => Promise<void>;
   onTestNotification: (outcome: "Completed" | "Failed") => void;
+  googleUser?: User | null;
+  needsGoogleAuth?: boolean;
+  driveAccessToken?: string | null;
+  onGoogleSignIn?: () => Promise<void>;
+  onGoogleLogout?: () => Promise<void>;
+  onOpenDriveModal?: () => void;
+  onSyncPreferencesToCloud?: () => Promise<void>;
+  cloudSyncing?: boolean;
+  cloudSyncFeedback?: { ok: boolean; message: string } | null;
+  cloudProjectsCount?: number;
 }
 
 export function SettingsView({
@@ -58,6 +74,16 @@ export function SettingsView({
   notificationPermission,
   onRequestNotificationPermission,
   onTestNotification,
+  googleUser = null,
+  needsGoogleAuth = false,
+  driveAccessToken = null,
+  onGoogleSignIn,
+  onGoogleLogout,
+  onOpenDriveModal,
+  onSyncPreferencesToCloud,
+  cloudSyncing = false,
+  cloudSyncFeedback = null,
+  cloudProjectsCount = 0,
 }: SettingsViewProps) {
   const [testingKey, setTestingKey] = useState(false);
   const [testResult, setTestResult] = useState<{
@@ -1417,6 +1443,129 @@ export function SettingsView({
             />
             <span>Audio Chime on Finish</span>
           </label>
+        </div>
+      </section>
+
+      {/* GOOGLE ACCOUNT, GOOGLE DRIVE / PICKER & FIREBASE CLOUD SYNC */}
+      <section className="rounded-2xl border border-[#1E3252] bg-[#0D182C] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1E3252] pb-3">
+          <div className="flex items-center gap-2">
+            <Cloud className="h-4 w-4 text-cyan-400" />
+            <div>
+              <h2 className="text-sm font-bold text-white">
+                {uiLang === "km"
+                  ? "គណនី Google, Google Drive / Picker និង Firebase Cloud Sync"
+                  : "Google Account, Google Drive & Firebase Cloud Sync"}
+              </h2>
+              <p className="text-xs text-slate-400">
+                {uiLang === "km"
+                  ? "ភ្ជាប់ Google Drive ដើម្បីនាំចូល/នាំចេញវីដេអូ និងរក្សាទុកការកំណត់នៅលើ Firestore។ (API Keys មិនត្រូវបានរក្សាទុកក្នុង Cloud ទេ)"
+                  : "Connect Google Drive & Google Picker for video import/export and sync non-secret engine preferences to Firebase Firestore."}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenDriveModal && (
+              <button
+                type="button"
+                onClick={onOpenDriveModal}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-3.5 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
+              >
+                <FolderSearch className="h-3.5 w-3.5" />
+                <span>Open Drive & Picker</span>
+              </button>
+            )}
+            {googleUser && onSyncPreferencesToCloud && (
+              <button
+                type="button"
+                disabled={cloudSyncing}
+                onClick={() => void onSyncPreferencesToCloud()}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+              >
+                {cloudSyncing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Cloud className="h-3.5 w-3.5" />
+                )}
+                <span>Sync Preferences to Cloud</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 text-xs">
+          <div className="rounded-xl border border-[#1E3252] bg-[#15243D] p-3.5 space-y-1">
+            <p className="text-slate-400">Google Account</p>
+            <p className="font-semibold text-white truncate">
+              {googleUser
+                ? googleUser.displayName || googleUser.email || "Signed In"
+                : "Not signed in"}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[#1E3252] bg-[#15243D] p-3.5 space-y-1">
+            <p className="text-slate-400">Google Drive / Picker Session</p>
+            <p
+              className={`font-semibold flex items-center gap-1.5 ${
+                driveAccessToken ? "text-emerald-300" : "text-amber-300"
+              }`}
+            >
+              <HardDrive className="h-3.5 w-3.5" />
+              <span>
+                {driveAccessToken
+                  ? "Authorized (In-Memory Session)"
+                  : needsGoogleAuth
+                  ? "Re-authentication needed"
+                  : "Sign in to authorize Drive"}
+              </span>
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[#1E3252] bg-[#15243D] p-3.5 space-y-1">
+            <p className="text-slate-400">Firestore Cloud Records</p>
+            <p className="font-mono-num font-semibold text-cyan-300">
+              {googleUser ? `${cloudProjectsCount} synced project(s)` : "Sign in to view"}
+            </p>
+          </div>
+        </div>
+
+        {cloudSyncFeedback && (
+          <div
+            className={`rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+              cloudSyncFeedback.ok
+                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+                : "border-rose-500/40 bg-rose-500/15 text-rose-200"
+            }`}
+          >
+            {cloudSyncFeedback.message}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          {(!googleUser || needsGoogleAuth) && onGoogleSignIn ? (
+            <GoogleSignInButton
+              onClick={() => void onGoogleSignIn()}
+              label={
+                needsGoogleAuth
+                  ? "Re-authorize Google Drive"
+                  : "Sign in with Google"
+              }
+            />
+          ) : googleUser && onGoogleLogout ? (
+            <button
+              type="button"
+              onClick={() => void onGoogleLogout()}
+              className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-1.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/20"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Sign Out Google Account</span>
+            </button>
+          ) : null}
+
+          <p className="text-[11px] text-slate-400">
+            Security: OAuth tokens remain in browser RAM only; Gemini API keys remain on the backend server.
+          </p>
         </div>
       </section>
     </div>

@@ -1,10 +1,13 @@
+import { User } from "firebase/auth";
 import {
   Bell,
   BellOff,
   Clapperboard,
   FolderKanban,
+  HardDrive,
   History,
   Home,
+  LogOut,
   Plus,
   Settings,
   Sparkles,
@@ -12,6 +15,7 @@ import {
 import { UI_COPY } from "../i18n/strings";
 import { NavTab, UiLang } from "../types";
 import { BrowserNotificationPermission } from "../utils/notifications";
+import { GoogleSignInButton } from "./GoogleSignInButton";
 
 interface NavShellProps {
   activeTab: NavTab;
@@ -22,6 +26,11 @@ interface NavShellProps {
   activeQueueCount: number;
   notificationPermission: BrowserNotificationPermission;
   onNotificationButtonClick: () => void;
+  googleUser?: User | null;
+  needsGoogleAuth?: boolean;
+  onGoogleSignIn?: () => void;
+  onGoogleLogout?: () => void;
+  onOpenDriveModal?: () => void;
 }
 
 export function NavShell({
@@ -33,6 +42,11 @@ export function NavShell({
   activeQueueCount,
   notificationPermission,
   onNotificationButtonClick,
+  googleUser = null,
+  needsGoogleAuth = false,
+  onGoogleSignIn,
+  onGoogleLogout,
+  onOpenDriveModal,
 }: NavShellProps) {
   const copy = UI_COPY[uiLang];
 
@@ -58,7 +72,7 @@ export function NavShell({
     <>
       {/* Top App Bar */}
       <header className="sticky top-0 z-30 border-b border-[#1E3252] bg-[#070E1B]/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 py-3 sm:px-6">
           {/* Brand Wordmark */}
           <button
             type="button"
@@ -73,8 +87,58 @@ export function NavShell({
             </span>
           </button>
 
-          {/* Right Controls: Notification Bell + Language Switch + Primary Action */}
+          {/* Right Controls: Drive + Auth + Notification Bell + Language Switch + Primary Action */}
           <div className="flex items-center gap-2 shrink-0">
+            {onOpenDriveModal && (
+              <button
+                type="button"
+                onClick={onOpenDriveModal}
+                title={
+                  uiLang === "km"
+                    ? "បើក Google Drive & Google Picker"
+                    : "Open Google Drive & Google Picker"
+                }
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#1E3252] bg-[#0D182C] px-3 py-1.5 text-xs font-semibold text-cyan-200 transition-colors hover:border-cyan-400/50 hover:bg-[#15243D] whitespace-nowrap shrink-0"
+              >
+                <HardDrive className="h-3.5 w-3.5 text-cyan-400" />
+                <span className="hidden lg:inline">Google Drive</span>
+              </button>
+            )}
+
+            {(!googleUser || needsGoogleAuth) && onGoogleSignIn ? (
+              <div className="hidden sm:block shrink-0">
+                <GoogleSignInButton
+                  onClick={onGoogleSignIn}
+                  label={needsGoogleAuth ? "Reconnect Google" : "Sign in with Google"}
+                />
+              </div>
+            ) : googleUser ? (
+              <div className="hidden sm:flex items-center gap-2 rounded-xl border border-[#1E3252] bg-[#0D182C] px-2.5 py-1 text-xs shrink-0">
+                {googleUser.photoURL && (
+                  <img
+                    src={googleUser.photoURL}
+                    alt={googleUser.displayName || "Google User"}
+                    referrerPolicy="no-referrer"
+                    className="h-6 w-6 rounded-lg object-cover"
+                  />
+                )}
+                <span className="hidden lg:inline max-w-[130px] truncate font-medium text-slate-200">
+                  {googleUser.displayName || googleUser.email}
+                </span>
+                {onGoogleLogout && (
+                  <button
+                    type="button"
+                    onClick={onGoogleLogout}
+                    title="Sign out"
+                    aria-label="Sign out of Google account"
+                    className="rounded-lg p-1 text-slate-400 hover:bg-[#15243D] hover:text-rose-300"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            ) : null}
+
             <button
               type="button"
               onClick={onNotificationButtonClick}
@@ -104,7 +168,7 @@ export function NavShell({
               ) : (
                 <Bell className="h-3.5 w-3.5" />
               )}
-              <span className="hidden sm:inline">
+              <span className="hidden xl:inline">
                 {notificationPermission === "granted"
                   ? uiLang === "km"
                     ? "ជូនដំណឹង: បើក"
@@ -170,11 +234,26 @@ export function NavShell({
           })}
         </nav>
 
-        <div className="rounded-xl border border-[#1E3252] bg-[#0D182C] p-3.5 text-xs text-slate-400">
-          <p className="font-semibold text-slate-200">SR DUBBER Engine</p>
-          <p className="mt-1 leading-relaxed text-[11px]">
-            Gemini AI · FFmpeg · Khmer TTS
-          </p>
+        <div className="space-y-2.5">
+          {onOpenDriveModal && (
+            <button
+              type="button"
+              onClick={onOpenDriveModal}
+              className="flex w-full items-center gap-2.5 rounded-xl border border-[#1E3252] bg-[#0D182C] px-3.5 py-2.5 text-xs font-semibold text-cyan-200 transition-colors hover:border-cyan-400/40 hover:bg-[#15243D]"
+            >
+              <HardDrive className="h-4 w-4 text-cyan-400 shrink-0" />
+              <span className="truncate">
+                {uiLang === "km" ? "Google Drive / Picker" : "Drive & Picker"}
+              </span>
+            </button>
+          )}
+
+          <div className="rounded-xl border border-[#1E3252] bg-[#0D182C] p-3.5 text-xs text-slate-400">
+            <p className="font-semibold text-slate-200">SR DUBBER Engine</p>
+            <p className="mt-1 leading-relaxed text-[11px]">
+              Gemini AI · FFmpeg · Drive · Firebase
+            </p>
+          </div>
         </div>
       </aside>
 

@@ -4,7 +4,9 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { User } from "firebase/auth";
 import { AiStudioView } from "./components/AiStudioView";
+import { DriveBrowserModal } from "./components/DriveBrowserModal";
 import { HistoryView } from "./components/HistoryView";
 import { HomeDashboard } from "./components/HomeDashboard";
 import { NavShell } from "./components/NavShell";
@@ -12,6 +14,15 @@ import { NotificationToasts } from "./components/NotificationToasts";
 import { ProjectsQueueView } from "./components/ProjectsQueueView";
 import { SettingsView } from "./components/SettingsView";
 import { DEFAULT_ENGINE_SETTINGS } from "./i18n/strings";
+import { googleSignIn, initAuth, logout } from "./services/firebase";
+import {
+  CloudProjectRecord,
+  ensureUserProfile,
+  listCloudProjects,
+  loadEnginePreferencesFromCloud,
+  saveEnginePreferencesToCloud,
+  syncProjectMetadataToCloud,
+} from "./services/firestoreSync";
 import { fetchJsonWithRetry } from "./utils/safeFetchJson";
 import {
   EngineSettings,
@@ -92,11 +103,122 @@ export default function App() {
     );
   const [toasts, setToasts] = useState<JobToast[]>([]);
 
+  // Firebase Auth + Google Workspace Drive/Picker state (tokens remain in memory only)
+  const [googleUser, setGoogleUser] = useState<User | null>(null);
+  const [driveAccessToken, setDriveAccessToken] = useState<string | null>(null);
+  const [needsGoogleAuth, setNeedsGoogleAuth] = useState(false);
+  const [driveModalOpen, setDriveModalOpen] = useState(false);
+  const [cloudProjects, setCloudProjects] = useState<CloudProjectRecord[]>([]);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [cloudSyncFeedback, setCloudSyncFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
   const queuePausedRef = useRef(false);
   const quickImportRef = useRef<HTMLInputElement | null>(null);
   const prevStatusesRef = useRef<Map<string, ProcessingStatus>>(new Map());
   const statusesInitializedRef = useRef(false);
   const notifiedKeysRef = useRef<Set<string>>(new Set());
+  const profileReadyUidRef = useRef<string | null>(null);
+
+  const bootstrapUserCloudSession = useCallback(async (user: User) => {
+    try {
+      await ensureUserProfile(user);
+      profileReadyUidRef.current = user.uid;
+      const [cloudPrefs, savedList] = await Promise.all([
+        loadEnginePreferencesFromCloud(user.uid),
+        listCloudProjects(user.uid),
+      ]);
+      if (cloudPrefs) {
+        setSettings((prev) => ({ ...prev, ...cloudPrefs }));
+      }
+      setCloudProjects(savedList);
+    } catch (err) {
+      console.error("Cloud session bootstrap skipped:", err);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = initAuth(
+      (user, token) => {
+        setGoogleUser(user);
+        setDriveAccessToken(token);
+        setNeedsGoogleAuth(false);
+        void bootstrapUserCloudSession(user);
+      },
+      (user) => {
+        setGoogleUser(user);
+        setDriveAccessToken(null);
+        setNeedsGoogleAuth(Boolean(user));
+        if (user) {
+          void bootstrapUserCloudSession(user);
+        } else {
+          profileReadyUidRef.current = null;
+          setCloudProjects([]);
+        }
+      }
+    );
+    return () => unsubscribe();
+  }, [bootstrapUserCloudSession]);
+
+  const handleGoogleSignIn = useCallback(async () => {
+    setGlobalError(null);
+    try {
+      const result = await googleSignIn();
+      if (result) {
+        setGoogleUser(result.user);
+        setDriveAccessToken(result.accessToken);
+        setNeedsGoogleAuth(false);
+        await bootstrapUserCloudSession(result.user);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Google Sign-In failed.";
+      if (!msg.includes("popup-closed-by-user")) {
+        setGlobalError(msg);
+      }
+    }
+  }, [bootstrapUserCloudSession]);
+
+  const handleGoogleLogout = useCallback(async () => {
+    await logout();
+    profileReadyUidRef.current = null;
+    setGoogleUser(null);
+    setDriveAccessToken(null);
+    setNeedsGoogleAuth(false);
+    setCloudProjects([]);
+    setCloudSyncFeedback(null);
+  }, []);
+
+  const handleSyncPreferencesToCloud = useCallback(async () => {
+    if (!googleUser) return;
+    setCloudSyncing(true);
+    setCloudSyncFeedback(null);
+    try {
+      await ensureUserProfile(googleUser);
+      profileReadyUidRef.current = googleUser.uid;
+      await saveEnginePreferencesToCloud(googleUser.uid, settings);
+      for (const proj of projects.slice(0, 20)) {
+        await syncProjectMetadataToCloud(googleUser.uid, proj);
+      }
+      const refreshed = await listCloudProjects(googleUser.uid);
+      setCloudProjects(refreshed);
+      setCloudSyncFeedback({
+        ok: true,
+        message:
+          uiLang === "km"
+            ? `បានធ្វើសមកាលកម្មការកំណត់ និងគម្រោង (${refreshed.length}) ទៅ Firestore រួចរាល់!`
+            : `Synced engine preferences and ${refreshed.length} project record(s) to Firestore.`,
+      });
+    } catch (err) {
+      setCloudSyncFeedback({
+        ok: false,
+        message: err instanceof Error ? err.message : "Firestore cloud sync failed.",
+      });
+    } finally {
+      setCloudSyncing(false);
+    }
+  }, [googleUser, projects, settings, uiLang]);
 
   useEffect(() => {
     localStorage.setItem(UI_LANG_KEY, uiLang);
@@ -538,6 +660,11 @@ export default function App() {
         activeQueueCount={activeQueueCount}
         notificationPermission={notificationPermission}
         onNotificationButtonClick={handleNavNotificationButtonClick}
+        googleUser={googleUser}
+        needsGoogleAuth={needsGoogleAuth}
+        onGoogleSignIn={() => void handleGoogleSignIn()}
+        onGoogleLogout={() => void handleGoogleLogout()}
+        onOpenDriveModal={() => setDriveModalOpen(true)}
       />
 
       {/* Main Content Area offset for Desktop Rail + Mobile Bottom Nav */}
@@ -565,6 +692,7 @@ export default function App() {
               projects={projects}
               providerStatus={providerStatus}
               onTriggerImport={() => quickImportRef.current?.click()}
+              onOpenDriveModal={() => setDriveModalOpen(true)}
               onOpenStudio={(sub) => {
                 setStudioSubTab(sub);
                 setActiveTab("studio");
@@ -602,6 +730,18 @@ export default function App() {
                 setStudioSubTab(sub);
                 setActiveTab("studio");
               }}
+              onOpenDriveModal={() => setDriveModalOpen(true)}
+              driveAccessToken={driveAccessToken}
+              onRequestGoogleSignIn={handleGoogleSignIn}
+              onDriveExported={(proj, driveFileId) => {
+                if (googleUser && profileReadyUidRef.current === googleUser.uid) {
+                  void syncProjectMetadataToCloud(googleUser.uid, proj, {
+                    driveExportFileId: driveFileId,
+                  }).then(() =>
+                    listCloudProjects(googleUser.uid).then(setCloudProjects)
+                  );
+                }
+              }}
             />
           )}
 
@@ -625,6 +765,17 @@ export default function App() {
               settings={settings}
               onGoToProjects={() => setActiveTab("projects")}
               onJobStarted={() => setStudioJobWatch(true)}
+              driveAccessToken={driveAccessToken}
+              onRequestGoogleSignIn={handleGoogleSignIn}
+              onDriveExported={(proj, driveFileId) => {
+                if (googleUser && profileReadyUidRef.current === googleUser.uid) {
+                  void syncProjectMetadataToCloud(googleUser.uid, proj, {
+                    driveExportFileId: driveFileId,
+                  }).then(() =>
+                    listCloudProjects(googleUser.uid).then(setCloudProjects)
+                  );
+                }
+              }}
             />
           )}
 
@@ -654,10 +805,49 @@ export default function App() {
                 handleRequestNotificationPermission
               }
               onTestNotification={handleTestNotification}
+              googleUser={googleUser}
+              needsGoogleAuth={needsGoogleAuth}
+              driveAccessToken={driveAccessToken}
+              onGoogleSignIn={handleGoogleSignIn}
+              onGoogleLogout={handleGoogleLogout}
+              onOpenDriveModal={() => setDriveModalOpen(true)}
+              onSyncPreferencesToCloud={handleSyncPreferencesToCloud}
+              cloudSyncing={cloudSyncing}
+              cloudSyncFeedback={cloudSyncFeedback}
+              cloudProjectsCount={cloudProjects.length}
             />
           )}
         </div>
       </main>
+
+      <DriveBrowserModal
+        open={driveModalOpen}
+        onClose={() => setDriveModalOpen(false)}
+        uiLang={uiLang}
+        user={googleUser}
+        accessToken={driveAccessToken}
+        targetLanguage={settings.targetLanguage || "km"}
+        onSignIn={handleGoogleSignIn}
+        onImportedProject={async (project, driveFileId) => {
+          await fetchProjects();
+          await fetchProviderStatus();
+          setActiveProjectId(project.id);
+          setActiveTab("projects");
+          if (googleUser) {
+            try {
+              await ensureUserProfile(googleUser);
+              profileReadyUidRef.current = googleUser.uid;
+              await syncProjectMetadataToCloud(googleUser.uid, project, {
+                driveSourceFileId: driveFileId,
+              });
+              const updatedList = await listCloudProjects(googleUser.uid);
+              setCloudProjects(updatedList);
+            } catch {
+              // Non-fatal cloud sync error
+            }
+          }
+        }}
+      />
 
       <NotificationToasts
         uiLang={uiLang}

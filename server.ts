@@ -4,6 +4,8 @@ import express from "express";
 import fs from "fs";
 import multer from "multer";
 import path from "path";
+import { Readable } from "stream";
+import { pipeline } from "stream/promises";
 import { fileURLToPath } from "url";
 import {
   generateSpeechWavBuffer,
@@ -396,6 +398,232 @@ async function startServer() {
       for (const f of files) {
         if (fs.existsSync(f.path)) fs.unlinkSync(f.path);
       }
+      const { status, message } = formatError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // 3b. Google Drive Import & Export (Client Bearer Token Auth)
+  // ------------------------------------------------------------------
+  app.post("/api/drive/import", async (req, res) => {
+    const authHeader = req.headers.authorization || "";
+    if (!authHeader.startsWith("Bearer ")) {
+      return res
+        .status(401)
+        .json({ error: "Missing Google Drive Bearer authorization token." });
+    }
+
+    const {
+      fileId,
+      fileName = "Drive_Video.mp4",
+      mimeType = "video/mp4",
+      targetLanguage = "km",
+    } = req.body as {
+      fileId?: string;
+      fileName?: string;
+      mimeType?: string;
+      targetLanguage?: string;
+    };
+
+    if (!fileId || !/^[a-zA-Z0-9_-]+$/.test(fileId)) {
+      return res.status(400).json({ error: "Invalid Google Drive fileId." });
+    }
+
+    try {
+      const driveRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
+          fileId
+        )}?alt=media`,
+        {
+          headers: {
+            Authorization: authHeader,
+          },
+        }
+      );
+
+      if (driveRes.status === 401 || driveRes.status === 403) {
+        return res
+          .status(401)
+          .json({ error: "Google Drive authorization expired or insufficient permissions." });
+      }
+      if (!driveRes.ok || !driveRes.body) {
+        const msg = await driveRes.text();
+        return res.status(driveRes.status || 502).json({
+          error: `Failed to download from Google Drive: ${msg.slice(0, 160)}`,
+        });
+      }
+
+      const rawExt = path.extname(fileName).toLowerCase();
+      const ext =
+        rawExt ||
+        (mimeType.includes("webm")
+          ? ".webm"
+          : mimeType.includes("quicktime")
+            ? ".mov"
+            : ".mp4");
+      const baseName = path.basename(fileName, rawExt) || "Drive_Video";
+      const safeFolder = sanitizeFolderName(baseName);
+      let finalFolder = safeFolder;
+      if (fs.existsSync(getProjectDir(safeFolder))) {
+        finalFolder = `${safeFolder}_${Date.now().toString().slice(-4)}`;
+      }
+
+      const projectDir = getProjectDir(finalFolder);
+      fs.mkdirSync(projectDir, { recursive: true });
+      const originalName = `Original_Video${ext}`;
+      const destVideoPath = path.join(projectDir, originalName);
+
+      await pipeline(
+        Readable.fromWeb(
+          driveRes.body as unknown as import("stream/web").ReadableStream
+        ),
+        fs.createWriteStream(destVideoPath)
+      );
+
+      const meta = await probeVideo(destVideoPath);
+      const thumbName = "thumbnail.jpg";
+      const thumbOk = await extractThumbnail(
+        destVideoPath,
+        path.join(projectDir, thumbName),
+        meta.durationSec
+      );
+
+      const project: ProjectRecord = {
+        id: `proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        folderName: finalFolder,
+        title: baseName,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        sourceLanguage: "Auto",
+        targetLanguage,
+        status: "Waiting",
+        progress: 0,
+        videoMeta: {
+          originalFilename: fileName,
+          fileSizeBytes: meta.fileSizeBytes,
+          durationSec: meta.durationSec,
+          width: meta.width,
+          height: meta.height,
+          resolutionLabel: meta.resolutionLabel,
+          hasAudio: meta.hasAudio,
+        },
+        files: {
+          originalVideo: originalName,
+          thumbnail: thumbOk ? thumbName : undefined,
+        },
+        speakerVoices: {
+          "Speaker 1": "Kore",
+          "Speaker 2": "Puck",
+          "Speaker 3": "Charon",
+        },
+        segments: [],
+        subtitleStyle: defaultSubtitleStyle(),
+        renderOptions: defaultRenderOptions(),
+      };
+
+      saveProjectSettings(project);
+      appendProjectLog(
+        finalFolder,
+        `Imported from Google Drive "${fileName}" (${meta.resolutionLabel}, ${meta.durationSec.toFixed(
+          1
+        )}s)`
+      );
+      res.json({ project });
+    } catch (err) {
+      const { status, message } = formatError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post("/api/drive/export", async (req, res) => {
+    const authHeader = req.headers.authorization || "";
+    if (!authHeader.startsWith("Bearer ")) {
+      return res
+        .status(401)
+        .json({ error: "Missing Google Drive Bearer authorization token." });
+    }
+
+    const { projectId, filename } = req.body as {
+      projectId?: string;
+      filename?: string;
+    };
+
+    if (!projectId || !filename) {
+      return res
+        .status(400)
+        .json({ error: "projectId and filename are required." });
+    }
+
+    const project = findProjectById(projectId);
+    if (!project) {
+      return res.status(404).json({ error: "Project not found." });
+    }
+
+    const safeFile = path.basename(filename);
+    const fullPath = path.join(getProjectDir(project.folderName), safeFile);
+    if (!fs.existsSync(fullPath)) {
+      return res.status(404).json({ error: "Deliverable file not found." });
+    }
+
+    try {
+      const ext = path.extname(safeFile).toLowerCase();
+      const mimeType =
+        ext === ".mp4"
+          ? "video/mp4"
+          : ext === ".wav"
+            ? "audio/wav"
+            : "text/plain; charset=utf-8";
+      const uploadName = `${project.folderName}_${safeFile}`;
+      const boundary = `kiksma_${Date.now().toString(16)}`;
+      const metadataPart = JSON.stringify({
+        name: uploadName,
+        mimeType: ext === ".mp4" ? "video/mp4" : undefined,
+      });
+      const fileBytes = fs.readFileSync(fullPath);
+
+      const headerBuf = Buffer.from(
+        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadataPart}\r\n--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`,
+        "utf-8"
+      );
+      const footerBuf = Buffer.from(`\r\n--${boundary}--\r\n`, "utf-8");
+      const multipartBody = Buffer.concat([headerBuf, fileBytes, footerBuf]);
+
+      const driveRes = await fetch(
+        "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink",
+        {
+          method: "POST",
+          headers: {
+            Authorization: authHeader,
+            "Content-Type": `multipart/related; boundary=${boundary}`,
+          },
+          body: multipartBody,
+        }
+      );
+
+      if (driveRes.status === 401 || driveRes.status === 403) {
+        return res
+          .status(401)
+          .json({ error: "Google Drive authorization expired or insufficient permissions." });
+      }
+      if (!driveRes.ok) {
+        const msg = await driveRes.text();
+        return res.status(driveRes.status || 502).json({
+          error: `Google Drive upload failed: ${msg.slice(0, 160)}`,
+        });
+      }
+
+      const uploaded = (await driveRes.json()) as {
+        id: string;
+        name: string;
+        webViewLink?: string;
+      };
+      appendProjectLog(
+        project.folderName,
+        `Exported ${safeFile} to Google Drive (${uploaded.name}).`
+      );
+      res.json({ file: uploaded });
+    } catch (err) {
       const { status, message } = formatError(err);
       res.status(status).json({ error: message });
     }

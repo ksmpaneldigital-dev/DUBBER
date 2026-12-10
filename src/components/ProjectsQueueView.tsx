@@ -3,10 +3,14 @@ import {
   ArrowDown,
   ArrowUp,
   Clapperboard,
+  CloudUpload,
   Download,
   Edit3,
+  ExternalLink,
   FileText,
+  FolderSearch,
   FolderUp,
+  Loader2,
   Pause,
   Play,
   RefreshCw,
@@ -15,8 +19,10 @@ import {
   Upload,
 } from "lucide-react";
 import { formatBytes, formatDuration } from "../i18n/strings";
+import { exportProjectFileToDrive } from "../services/googleDrive";
 import { ProjectRecord, StudioSubTab, UiLang } from "../types";
 import { fetchJsonWithRetry } from "../utils/safeFetchJson";
+import { GoogleSignInButton } from "./GoogleSignInButton";
 
 interface ProjectsQueueViewProps {
   uiLang: UiLang;
@@ -37,6 +43,10 @@ interface ProjectsQueueViewProps {
   onRemoveAll: () => void;
   onRenameProject: (projectId: string, newTitle: string) => Promise<void>;
   onOpenInStudio: (projectId: string, subTab: StudioSubTab) => void;
+  onOpenDriveModal?: () => void;
+  driveAccessToken?: string | null;
+  onRequestGoogleSignIn?: () => Promise<void>;
+  onDriveExported?: (project: ProjectRecord, driveFileId: string) => void;
 }
 
 export function ProjectsQueueView({
@@ -58,6 +68,10 @@ export function ProjectsQueueView({
   onRemoveAll,
   onRenameProject,
   onOpenInStudio,
+  onOpenDriveModal,
+  driveAccessToken = null,
+  onRequestGoogleSignIn,
+  onDriveExported,
 }: ProjectsQueueViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
@@ -67,6 +81,16 @@ export function ProjectsQueueView({
   const [logModal, setLogModal] = useState<{ title: string; text: string } | null>(
     null
   );
+  const [driveExportConfirm, setDriveExportConfirm] = useState<{
+    project: ProjectRecord;
+    filename: string;
+  } | null>(null);
+  const [driveUploading, setDriveUploading] = useState(false);
+  const [driveFeedback, setDriveFeedback] = useState<{
+    ok: boolean;
+    message: string;
+    webViewLink?: string;
+  } | null>(null);
 
   const failedCount = projects.filter((p) => p.status === "Failed").length;
   const waitingCount = projects.filter((p) => p.status === "Waiting").length;
@@ -85,6 +109,38 @@ export function ProjectsQueueView({
         title: `${proj.title} · Processing_Log.txt`,
         text: err instanceof Error ? err.message : "Failed to load log.",
       });
+    }
+  }
+
+  async function handleConfirmDriveExport() {
+    if (!driveExportConfirm || !driveAccessToken) return;
+    setDriveUploading(true);
+    setDriveFeedback(null);
+    try {
+      const uploaded = await exportProjectFileToDrive(
+        driveAccessToken,
+        driveExportConfirm.project.id,
+        driveExportConfirm.filename
+      );
+      onDriveExported?.(driveExportConfirm.project, uploaded.id);
+      setDriveFeedback({
+        ok: true,
+        message:
+          uiLang === "km"
+            ? `បានបញ្ជូន "${uploaded.name}" ទៅ Google Drive រួចរាល់។`
+            : `Uploaded "${uploaded.name}" to Google Drive.`,
+        webViewLink: uploaded.webViewLink,
+      });
+      setDriveExportConfirm(null);
+    } catch (err) {
+      setDriveFeedback({
+        ok: false,
+        message:
+          err instanceof Error ? err.message : "Failed to upload to Google Drive.",
+      });
+      setDriveExportConfirm(null);
+    } finally {
+      setDriveUploading(false);
     }
   }
 
@@ -271,9 +327,47 @@ export function ProjectsQueueView({
               <FolderUp className="h-3.5 w-3.5" />
               <span>{uiLang === "km" ? "នាំចូលថតវីដេអូ" : "Import Folder"}</span>
             </button>
+            {onOpenDriveModal && (
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={onOpenDriveModal}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-4 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+              >
+                <FolderSearch className="h-3.5 w-3.5" />
+                <span>
+                  {uiLang === "km"
+                    ? "Google Picker / Drive"
+                    : "Google Picker / Drive Import"}
+                </span>
+              </button>
+            )}
           </div>
         </div>
       </div>
+
+      {driveFeedback && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-3 text-xs font-medium ${
+            driveFeedback.ok
+              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+              : "border-rose-500/40 bg-rose-500/15 text-rose-200"
+          }`}
+        >
+          <span>{driveFeedback.message}</span>
+          {driveFeedback.webViewLink && (
+            <a
+              href={driveFeedback.webViewLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-[#0D182C] px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:text-white"
+            >
+              <ExternalLink className="h-3 w-3" />
+              <span>Open in Drive</span>
+            </a>
+          )}
+        </div>
+      )}
 
       {/* Video Queue Cards */}
       <div className="space-y-3.5">
@@ -530,12 +624,90 @@ export function ProjectsQueueView({
                       <span>{proj.files.recapScript}</span>
                     </a>
                   )}
+                  {(proj.files.dubbedVideo ||
+                    proj.files.recapVideo ||
+                    proj.files.subtitlesSrt ||
+                    proj.files.recapScript) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetFile =
+                          proj.files.dubbedVideo ||
+                          proj.files.recapVideo ||
+                          proj.files.subtitlesSrt ||
+                          proj.files.recapScript;
+                        if (targetFile) {
+                          setDriveExportConfirm({ project: proj, filename: targetFile });
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1 font-semibold text-cyan-200 hover:bg-cyan-500/25"
+                    >
+                      <CloudUpload className="h-3 w-3" />
+                      <span>
+                        {uiLang === "km" ? "រក្សាទុកក្នុង Drive" : "Save to Drive"}
+                      </span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>
           );
         })}
       </div>
+
+      {/* Explicit Confirmation Modal for Saving Project Deliverable to Google Drive */}
+      {driveExportConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-[#1E3252] bg-[#0D182C] p-5 space-y-4">
+            <div className="flex items-center gap-2.5 border-b border-[#1E3252] pb-3">
+              <CloudUpload className="h-5 w-5 text-cyan-400" />
+              <h3 className="text-sm font-bold text-white">
+                {uiLang === "km"
+                  ? "បញ្ជាក់ការរក្សាទុកទៅ Google Drive"
+                  : "Confirm Upload to Google Drive"}
+              </h3>
+            </div>
+            <p className="text-xs leading-relaxed text-slate-300">
+              {uiLang === "km"
+                ? `តើអ្នកចង់ផ្ទុកឯកសារ "${driveExportConfirm.filename}" ទៅកាន់ Google Drive របស់អ្នកដែរឬទេ?`
+                : `Upload "${driveExportConfirm.filename}" from project "${driveExportConfirm.project.title}" to your Google Drive?`}
+            </p>
+            {!driveAccessToken ? (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-2.5">
+                <p className="text-[11px] text-amber-200">
+                  {uiLang === "km"
+                    ? "សូមចូលគណនី Google ដើម្បីអនុញ្ញាតការផ្ទុកឡើងទៅ Google Drive។"
+                    : "Sign in with Google first to authorize uploading to Google Drive."}
+                </p>
+                {onRequestGoogleSignIn && (
+                  <GoogleSignInButton onClick={() => void onRequestGoogleSignIn()} />
+                )}
+              </div>
+            ) : null}
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={driveUploading}
+                onClick={() => setDriveExportConfirm(null)}
+                className="rounded-xl border border-[#243B61] bg-[#15243D] px-4 py-2 text-xs font-semibold text-slate-200 hover:text-white"
+              >
+                Cancel
+              </button>
+              {driveAccessToken && (
+                <button
+                  type="button"
+                  disabled={driveUploading}
+                  onClick={() => void handleConfirmDriveExport()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  {driveUploading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>Confirm Upload</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Processing_Log.txt Modal */}
       {logModal && (

@@ -1,0 +1,186 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated creator profile for KIKSMA AI VIDEO STUDIO (no PII fields exposed).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name.",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional profile avatar URL.",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "photoURL", "createdAt", "updatedAt"]
+    },
+    "EnginePreferences": {
+      "title": "EnginePreferences",
+      "description": "User engine and rendering preferences synced across sessions (never stores API secrets).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "renderingProfile": {
+          "type": "string",
+          "enum": ["balanced_cpu", "speed_gpu", "high_quality_cpu"],
+          "maxLength": 32
+        },
+        "targetLanguage": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "translationMode": {
+          "type": "string",
+          "enum": ["direct", "natural", "condense", "context", "recap"],
+          "maxLength": 24
+        },
+        "qualityMode": {
+          "type": "string",
+          "enum": ["lite", "standard", "high"],
+          "maxLength": 16
+        },
+        "gpuHardwareAcceleration": {
+          "type": "boolean"
+        },
+        "speakingSpeed": {
+          "type": "number"
+        },
+        "audioOffsetMs": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "renderingProfile",
+        "targetLanguage",
+        "translationMode",
+        "qualityMode",
+        "gpuHardwareAcceleration",
+        "speakingSpeed",
+        "audioOffsetMs",
+        "updatedAt"
+      ]
+    },
+    "CloudProjectMetadata": {
+      "title": "CloudProjectMetadata",
+      "description": "Cloud-synced project metadata and Google Drive references for KIKSMA projects.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "folderName": {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sourceLanguage": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "targetLanguage": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Waiting",
+            "Extracting Audio",
+            "Transcribing",
+            "Translating",
+            "Generating Voice",
+            "Synchronizing",
+            "Rendering",
+            "Completed",
+            "Failed",
+            "Cancelled"
+          ],
+          "maxLength": 32
+        },
+        "progress": {
+          "type": "number"
+        },
+        "driveSourceFileId": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "driveExportFileId": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "folderName",
+        "sourceLanguage",
+        "targetLanguage",
+        "status",
+        "progress",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile document."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/EnginePreferences" },
+      "description": "Owner-only synced engine preferences."
+    },
+    "/users/{userId}/savedProjects/{projectId}": {
+      "schema": { "$ref": "#/entities/CloudProjectMetadata" },
+      "description": "Owner-only synced video translation project metadata and Drive links."
+    }
+  }
+}
