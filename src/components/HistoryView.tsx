@@ -130,6 +130,28 @@ export function HistoryView({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {proj.files.khmerVoice && (
+                  <>
+                    <a
+                      href={`/api/projects/${encodeURIComponent(
+                        proj.id
+                      )}/voice-track/export?format=wav`}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#243B61] bg-[#15243D] px-2.5 py-1.5 text-xs font-semibold text-cyan-200 hover:border-cyan-400/50 whitespace-nowrap"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>WAV</span>
+                    </a>
+                    <a
+                      href={`/api/projects/${encodeURIComponent(
+                        proj.id
+                      )}/voice-track/export?format=mp3`}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>MP3</span>
+                    </a>
+                  </>
+                )}
                 {proj.files.dubbedVideo && (
                   <a
                     href={`/api/projects/${proj.id}/files/${proj.files.dubbedVideo}?download=1`}

@@ -1,0 +1,277 @@
+{
+  "id": "proj-1796926921634-8y1g",
+  "folderName": "VID_20261211_005955_936_1170",
+  "title": "VID_20261211_005955_936",
+  "createdAt": "2026-12-10T18:22:01.634Z",
+  "updatedAt": "2026-12-10T18:30:01.822Z",
+  "sourceLanguage": "Chinese",
+  "targetLanguage": "km",
+  "status": "Generating Voice",
+  "progress": 10,
+  "videoMeta": {
+    "originalFilename": "VID_20261211_005955_936.mp4",
+    "fileSizeBytes": 6110905,
+    "durationSec": 76.696,
+    "width": 1080,
+    "height": 1920,
+    "resolutionLabel": "1080p",
+    "hasAudio": true
+  },
+  "files": {
+    "originalVideo": "Original_Video.mp4",
+    "thumbnail": "thumbnail.jpg",
+    "extractedAudio": "extracted_audio.mp3",
+    "subtitlesSrt": "Khmer_Subtitles.srt",
+    "dubbedVideo": "Khmer_Dubbed.mp4"
+  },
+  "speakerVoices": {
+    "Speaker 1": "Kore",
+    "Speaker 2": "Puck",
+    "Speaker 3": "Charon"
+  },
+  "segments": [
+    {
+      "id": "seg-1",
+      "startSec": 0,
+      "endSec": 2.1,
+      "speaker": "Speaker 1",
+      "originalText": "他们就是骗人的！骗会员费！",
+      "translatedText": "ពួកវាបោកប្រាស់ទេ! បោកយកថ្លៃសមាជិក!",
+      "uncertainSpeaker": true
+    },
+    {
+      "id": "seg-2",
+      "startSec": 2.1,
+      "endSec": 6.1,
+      "speaker": "Speaker 1",
+      "originalText": "骗钱的！把钱还给我！还我钱，你个骗子！",
+      "translatedText": "អាបោកលុយ! សងលុយខ្ញុំវិញ! សងលុយខ្ញុំ អាជនបោកប្រាស់!",
+      "uncertainSpeaker": true
+    },
+    {
+      "id": "seg-3",
+      "startSec": 6.2,
+      "endSec": 10.5,
+      "speaker": "Speaker 2",
+      "originalText": "刚刚这位朋友说得非常好，但是呢，我希望老师在讲话的时候，",
+      "translatedText": "មិត្តភក្តិម្នាក់នេះនិយាយត្រូវណាស់ ប៉ុន្តែខ្ញុំសង្ឃឹមថាពេលគ្រូកំពុងនិយាយ",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-4",
+      "startSec": 10.5,
+      "endSec": 13.3,
+      "speaker": "Speaker 2",
+      "originalText": "大家不要打断，因为不要打断我，就不会……",
+      "translatedText": "សូមកុំកាត់សម្តីអី ព្រោះបើមិនកាត់សម្តីខ្ញុំទេ...",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-5",
+      "startSec": 18.5,
+      "endSec": 20,
+      "speaker": "Speaker 3",
+      "originalText": "被骗多少钱？",
+      "translatedText": "ត្រូវគេបោកអស់ប៉ុន្មាន?",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-6",
+      "startSec": 20,
+      "endSec": 21.5,
+      "speaker": "Speaker 1",
+      "originalText": "关你什么事啊？",
+      "translatedText": "ទាក់ទងអីនឹងឯងដែរ?",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-7",
+      "startSec": 21.5,
+      "endSec": 25.8,
+      "speaker": "Speaker 3",
+      "originalText": "你刚才被轰出去我们都看到了，你是不是也是那里的会员？",
+      "translatedText": "យើងឃើញឯងត្រូវគេដេញចេញមិញនេះ តើឯងក៏ជាសមាជិកនៅទីនោះដែរមែនទេ?",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-8",
+      "startSec": 25.8,
+      "endSec": 26.8,
+      "speaker": "Speaker 1",
+      "originalText": "你们是谁啊？",
+      "translatedText": "ពួកឯងជាអ្នកណា?",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-9",
+      "startSec": 26.8,
+      "endSec": 28.3,
+      "speaker": "Speaker 3",
+      "originalText": "我们是侦探。",
+      "translatedText": "ពួកយើងជាអ្នកស៊ើបអង្កេត។",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-10",
+      "startSec": 28.3,
+      "endSec": 30.6,
+      "speaker": "Speaker 1",
+      "originalText": "我不信，中国就没有侦探。",
+      "translatedText": "មិនជឿទេ នៅចិនគ្មានអ្នកស៊ើបអង្កេតទេ។",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-11",
+      "startSec": 30.6,
+      "endSec": 34.4,
+      "speaker": "Speaker 3",
+      "originalText": "我们正在调查这件事情，你可以把你被骗的经历讲一下吗？",
+      "translatedText": "ពួកយើងកំពុងស៊ើបអង្កេតរឿងនេះ តើឯងអាចប្រាប់ពីរឿងដែលត្រូវគេបោកបានទេ?",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-12",
+      "startSec": 34.4,
+      "endSec": 36.2,
+      "speaker": "Speaker 1",
+      "originalText": "你们可以帮我把钱追回来吗？",
+      "translatedText": "ពួកឯងអាចជួយទារលុយខ្ញុំមកវិញបានទេ?",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-13",
+      "startSec": 36.2,
+      "endSec": 37.6,
+      "speaker": "Speaker 3",
+      "originalText": "我们换个地方聊。",
+      "translatedText": "យើងប្តូរកន្លែងនិយាយគ្នាសិន។",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-14",
+      "startSec": 37.6,
+      "endSec": 38.5,
+      "speaker": "Speaker 1",
+      "originalText": "行。",
+      "translatedText": "បាន។",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-15",
+      "startSec": 39.1,
+      "endSec": 43.9,
+      "speaker": "Speaker 1",
+      "originalText": "这家店太黑了你知道吗，刚开始说交800成为会员，给介绍对象。",
+      "translatedText": "ហាងនេះខូចណាស់ដឹងទេ ដំបូងថាបង់ ៨០០ ធ្វើសមាជិក នឹងណែនាំគូឲ្យ។",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-16",
+      "startSec": 43.9,
+      "endSec": 47,
+      "speaker": "Speaker 1",
+      "originalText": "后来，又说交8000，还可以提速。",
+      "translatedText": "ក្រោយមក ថាបង់ ៨០០០ ទៀត នឹងបានលឿនជាងមុន។",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-17",
+      "startSec": 47,
+      "endSec": 51.8,
+      "speaker": "Speaker 1",
+      "originalText": "后来又说，交18000成为铂金会员，介绍全是漂亮的。",
+      "translatedText": "ក្រោយមកទៀត ថាបង់ ១៨០០០ ធ្វើសមាជិកផ្លាទីន ណែនាំសុទ្ធតែស្រីស្អាត។",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-18",
+      "startSec": 51.8,
+      "endSec": 58.3,
+      "speaker": "Speaker 1",
+      "originalText": "再后来又说，交2万成为钻石会员，提升对象的学历，什么985啊211啊。",
+      "translatedText": "បន្ទាប់មកទៀត ថាបង់ ២ ម៉ឺន ធ្វើសមាជិកពេជ្រ ដំឡើងកម្រិតវប្បធម៌គូ ដូចជាសាលា ៩៨៥ ឬ ២១១ អីហ្នឹង។",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-19",
+      "startSec": 58.3,
+      "endSec": 62.1,
+      "speaker": "Speaker 1",
+      "originalText": "光会员费就交了5万多，没一个成的。",
+      "translatedText": "គ្រាន់តែថ្លៃសមាជិកបង់អស់ជាង ៥ ម៉ឺនហើយ តែគ្មានបានការអីមួយទេ។",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-20",
+      "startSec": 62.1,
+      "endSec": 64.1,
+      "speaker": "Speaker 3",
+      "originalText": "是没给你安排相亲对象吗？",
+      "translatedText": "តើគេមិនបានរៀបចំគូណាត់ជួបឲ្យទេឬ?",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-21",
+      "startSec": 64.1,
+      "endSec": 67.6,
+      "speaker": "Speaker 1",
+      "originalText": "安排过呀，不是咱看不上她，就是她看不上咱。",
+      "translatedText": "រៀបចំឲ្យតើ តែបើមិនខ្ញុំមិនពេញចិត្តគេ គឺគេមិនពេញចិត្តខ្ញុំ។",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-22",
+      "startSec": 67.6,
+      "endSec": 70.3,
+      "speaker": "Speaker 1",
+      "originalText": "但凡看上的，不是嫌咱房子小，就是嫌存款不够多。",
+      "translatedText": "ឲ្យតែពេញចិត្ត បើមិនថាយើងផ្ទះតូច ក៏ថាលុយសន្សំតិចពេកដែរ។",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-23",
+      "startSec": 70.3,
+      "endSec": 72.7,
+      "speaker": "Speaker 1",
+      "originalText": "要么就是性格不合，反正没一个成的。",
+      "translatedText": "មិនអ៊ីចឹងក៏ចរិតមិនត្រូវគ្នា សរុបទៅគ្មានបានសម្រេចមួយទេ។",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-24",
+      "startSec": 72.7,
+      "endSec": 73.6,
+      "speaker": "Speaker 3",
+      "originalText": "后来呢？",
+      "translatedText": "ហើយក្រោយមកទៀត?",
+      "uncertainSpeaker": false
+    },
+    {
+      "id": "seg-25",
+      "startSec": 73.6,
+      "endSec": 76.2,
+      "speaker": "Speaker 1",
+      "originalText": "后来倒是接到几个美女电话。",
+      "translatedText": "ក្រោយមកក៏បានទទួលទូរស័ព្ទពីស្រីស្អាតប៉ុន្មាននាក់ដែរ។",
+      "uncertainSpeaker": false
+    }
+  ],
+  "subtitleStyle": {
+    "fontName": "DejaVu Sans",
+    "fontSize": 22,
+    "fontColor": "#FFFFFF",
+    "outlineSize": 2,
+    "shadowSize": 1,
+    "position": "bottom",
+    "alignment": "center"
+  },
+  "renderOptions": {
+    "resolution": "720p",
+    "aspectRatio": "original",
+    "audioMode": "replace",
+    "voiceVolume": 1,
+    "musicVolume": 0.35,
+    "burnSubtitles": true,
+    "codec": "h264"
+  }
+}

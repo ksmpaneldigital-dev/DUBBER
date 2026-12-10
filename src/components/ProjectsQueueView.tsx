@@ -607,13 +607,26 @@ export function ProjectsQueueView({
                     </a>
                   )}
                   {proj.files.khmerVoice && (
-                    <a
-                      href={`/api/projects/${proj.id}/files/${proj.files.khmerVoice}?download=1`}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#15243D] border border-[#243B61] px-2.5 py-1 text-cyan-200 hover:border-cyan-400/40"
-                    >
-                      <Download className="h-3 w-3" />
-                      <span>{proj.files.khmerVoice}</span>
-                    </a>
+                    <>
+                      <a
+                        href={`/api/projects/${encodeURIComponent(
+                          proj.id
+                        )}/voice-track/export?format=wav`}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#15243D] border border-[#243B61] px-2.5 py-1 text-cyan-200 hover:border-cyan-400/40 whitespace-nowrap"
+                      >
+                        <Download className="h-3 w-3" />
+                        <span>Voice WAV</span>
+                      </a>
+                      <a
+                        href={`/api/projects/${encodeURIComponent(
+                          proj.id
+                        )}/voice-track/export?format=mp3`}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30 px-2.5 py-1 font-semibold text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap"
+                      >
+                        <Download className="h-3 w-3" />
+                        <span>Voice MP3</span>
+                      </a>
+                    </>
                   )}
                   {proj.files.recapScript && (
                     <a
@@ -627,6 +640,7 @@ export function ProjectsQueueView({
                   {(proj.files.dubbedVideo ||
                     proj.files.recapVideo ||
                     proj.files.subtitlesSrt ||
+                    proj.files.khmerVoice ||
                     proj.files.recapScript) && (
                     <button
                       type="button"
@@ -634,6 +648,8 @@ export function ProjectsQueueView({
                         const targetFile =
                           proj.files.dubbedVideo ||
                           proj.files.recapVideo ||
+                          proj.files.khmerVoiceMp3 ||
+                          proj.files.khmerVoice ||
                           proj.files.subtitlesSrt ||
                           proj.files.recapScript;
                         if (targetFile) {

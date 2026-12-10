@@ -16,7 +16,12 @@ import {
   Sparkles,
   Volume2,
 } from "lucide-react";
-import { TARGET_LANGUAGES, UI_COPY, VOICE_CATALOG } from "../i18n/strings";
+import {
+  FREE_VOICE_CATALOG,
+  TARGET_LANGUAGES,
+  UI_COPY,
+  VOICE_CATALOG,
+} from "../i18n/strings";
 import { exportProjectFileToDrive } from "../services/googleDrive";
 import {
   EngineSettings,
@@ -105,6 +110,29 @@ export function AiStudioView({
   // Subtitle saving indicator
   const [subSaved, setSubSaved] = useState(false);
 
+  // Quick AI Voice (Text-to-Speech + Timing Sync) controls inside Video Dubbing tab
+  const [ttsProvider, setTtsProvider] = useState<"gemini" | "free">(
+    settings.ttsProvider || "gemini"
+  );
+  const [aiVoiceSelect, setAiVoiceSelect] = useState<string>("auto");
+  const [aiTimingSync, setAiTimingSync] = useState<
+    "auto" | "match_subtitle" | "manual"
+  >(settings.timingSync || "auto");
+  const [exportingAudioKey, setExportingAudioKey] = useState<string | null>(
+    null
+  );
+
+  function switchTtsProvider(next: "gemini" | "free") {
+    setTtsProvider(next);
+    setAiVoiceSelect("auto");
+    setSelectedVoice(
+      next === "free" ? "km-KH-SreymomNeural" : "Kore"
+    );
+  }
+
+  const activeVoiceCatalog =
+    ttsProvider === "free" ? FREE_VOICE_CATALOG : VOICE_CATALOG;
+
   // Explicit Google Drive export confirmation state
   const [driveExportModal, setDriveExportModal] = useState<{
     project: ProjectRecord;
@@ -157,7 +185,8 @@ export function AiStudioView({
     setErrorMsg(null);
     if (
       url.includes("/render") ||
-      url.includes("/process")
+      url.includes("/process") ||
+      url.includes("/voices/dub-project")
     ) {
       onJobStarted?.();
     }
@@ -218,8 +247,16 @@ export function AiStudioView({
         voiceName: selectedVoice,
         style: voiceEmotion,
         speed: voiceSpeed,
+        ttsProvider,
+        targetLanguage: settings.targetLanguage || "km",
       },
-      uiLang === "km" ? "បានបង្កើតសំឡេងរួចរាល់" : "Voice audio generated"
+      ttsProvider === "free"
+        ? uiLang === "km"
+          ? "បានបង្កើតសំឡេង AI Voice (Free) រួចរាល់"
+          : "Free AI Voice audio generated"
+        : uiLang === "km"
+          ? "បានបង្កើតសំឡេងរួចរាល់"
+          : "Voice audio generated"
     );
     if (data?.audioBase64) {
       setGeneratedAudioB64(data.audioBase64);
@@ -239,6 +276,107 @@ export function AiStudioView({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  }
+
+  async function downloadBase64AudioAsFormat(
+    b64: string,
+    filenameBase: string,
+    format: "wav" | "mp3"
+  ) {
+    if (format === "wav") {
+      downloadBase64WavFile(b64, `${filenameBase}.wav`);
+      return;
+    }
+    setExportingAudioKey(`standalone-${format}`);
+    setErrorMsg(null);
+    try {
+      const resp = await fetch("/api/voices/export-audio", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          audioBase64: b64,
+          format,
+          filename: filenameBase,
+        }),
+      });
+      if (!resp.ok) {
+        const errText = await resp.text();
+        let msg = "MP3 export failed.";
+        try {
+          msg = (JSON.parse(errText) as { error?: string }).error || msg;
+        } catch {
+          // ignore
+        }
+        throw new Error(msg);
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${filenameBase}.mp3`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      notifySuccess(
+        uiLang === "km"
+          ? "បានទាញយកឯកសារសំឡេង MP3 រួចរាល់"
+          : "Exported TTS audio as MP3"
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "MP3 export failed.");
+    } finally {
+      setExportingAudioKey(null);
+    }
+  }
+
+  async function handleExportSegmentAudio(
+    segIndex: number,
+    format: "wav" | "mp3"
+  ) {
+    if (!activeProject) return;
+    const key = `seg-${segIndex}-${format}`;
+    setExportingAudioKey(key);
+    setErrorMsg(null);
+    try {
+      const params = new URLSearchParams({
+        format,
+        speed: String(settings.speakingSpeed || 1.0),
+        ttsProvider,
+      });
+      if (aiVoiceSelect && aiVoiceSelect !== "auto") {
+        params.set("voiceName", aiVoiceSelect);
+      }
+      const url = `/api/projects/${encodeURIComponent(
+        activeProject.id
+      )}/voice-segments/${segIndex}/export?${params.toString()}`;
+      const resp = await fetch(url);
+      if (!resp.ok) {
+        const errText = await resp.text();
+        let msg = `Failed to export segment ${segIndex + 1} audio.`;
+        try {
+          msg = (JSON.parse(errText) as { error?: string }).error || msg;
+        } catch {
+          // ignore
+        }
+        throw new Error(msg);
+      }
+      const blob = await resp.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = `${activeProject.folderName}_Segment_${String(
+        segIndex + 1
+      ).padStart(3, "0")}.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(blobUrl);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Audio export failed.");
+    } finally {
+      setExportingAudioKey(null);
+    }
   }
 
   async function handleGenerateRecap() {
@@ -634,16 +772,27 @@ export function AiStudioView({
                             projectId: activeProject.id,
                             speakingSpeed: settings.speakingSpeed,
                             audioOffsetMs: settings.audioOffsetMs,
-                            timingSync: settings.timingSync,
+                            timingSync: aiTimingSync,
+                            overrideVoiceName: aiVoiceSelect,
+                            ttsVoiceGender: settings.ttsVoiceGender,
+                            ttsProvider,
                           },
-                          "Khmer_Voice.wav synthesized"
+                          ttsProvider === "free"
+                            ? uiLang === "km"
+                              ? "បានបង្កើតសំឡេង AI Voice (Free) រួចរាល់"
+                              : "AI Voice (Free) synthesized!"
+                            : uiLang === "km"
+                              ? "បានបង្កើតសំឡេង AI Voice រួចរាល់"
+                              : "AI Voice (Khmer_Voice.wav) synthesized"
                         )
                       }
-                      className="min-h-[40px] rounded-xl border border-[#243B61] bg-[#15243D] px-3 py-2 text-xs font-semibold text-cyan-200 hover:border-cyan-400/50 disabled:opacity-50"
+                      className="min-h-[40px] rounded-xl border border-[#243B61] bg-[#15243D] px-3 py-2 text-xs font-semibold text-cyan-200 hover:border-cyan-400/50 disabled:opacity-50 whitespace-nowrap"
                     >
                       {busyAction === "dub-voice"
                         ? "Generating Voice..."
-                        : "3. Khmer Voice"}
+                        : ttsProvider === "free"
+                          ? "3. AI Voice (Free)"
+                          : "3. AI Voice"}
                     </button>
                     <button
                       type="button"
@@ -664,12 +813,210 @@ export function AiStudioView({
                           "Khmer_Dubbed.mp4 rendered!"
                         )
                       }
-                      className="min-h-[40px] rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+                      className="min-h-[40px] rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 whitespace-nowrap"
                     >
                       {busyAction === "render-mp4"
                         ? "Rendering..."
                         : "4. Render MP4"}
                     </button>
+                  </div>
+
+                  {/* Dedicated AI Voice (Gemini TTS + AI Voice Free) */}
+                  <div className="space-y-2.5 border-t border-[#1E3252] pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-slate-300">
+                        {uiLang === "km" ? "ប្រព័ន្ធសំឡេង AI Voice" : "AI Voice Engine"}
+                      </span>
+                      <div className="inline-flex rounded-lg border border-[#243B61] bg-[#091221] p-0.5 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => switchTtsProvider("gemini")}
+                          className={`rounded-md px-2.5 py-1 font-semibold whitespace-nowrap ${
+                            ttsProvider === "gemini"
+                              ? "bg-cyan-500/25 text-cyan-200"
+                              : "text-slate-400 hover:text-slate-200"
+                          }`}
+                        >
+                          Gemini Pro TTS
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => switchTtsProvider("free")}
+                          className={`rounded-md px-2.5 py-1 font-semibold whitespace-nowrap ${
+                            ttsProvider === "free"
+                              ? "bg-emerald-500/25 text-emerald-200"
+                              : "text-slate-400 hover:text-slate-200"
+                          }`}
+                        >
+                          {uiLang === "km" ? "AI Voice (Free)" : "AI Voice (Free)"}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label
+                          htmlFor="ai-voice-select"
+                          className="mb-1 block text-[11px] font-medium text-slate-400"
+                        >
+                          {uiLang === "km" ? "សំឡេង AI" : "AI Voice"}
+                        </label>
+                        <select
+                          id="ai-voice-select"
+                          value={aiVoiceSelect}
+                          onChange={(e) => setAiVoiceSelect(e.target.value)}
+                          className="w-full rounded-lg border border-[#243B61] bg-[#15243D] px-2.5 py-1.5 text-xs text-white focus:border-cyan-400 focus:outline-none"
+                        >
+                          <option value="auto">
+                            {uiLang === "km"
+                              ? "តាមតួអង្គស្វ័យប្រវត្តិ"
+                              : "Auto by Speaker"}
+                          </option>
+                          {activeVoiceCatalog.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="ai-timing-select"
+                          className="mb-1 block text-[11px] font-medium text-slate-400"
+                        >
+                          {uiLang === "km" ? "ការស៊ីចន្លោះពេល" : "Timing Sync"}
+                        </label>
+                        <select
+                          id="ai-timing-select"
+                          value={aiTimingSync}
+                          onChange={(e) =>
+                            setAiTimingSync(
+                              e.target.value as "auto" | "match_subtitle" | "manual"
+                            )
+                          }
+                          className="w-full rounded-lg border border-[#243B61] bg-[#15243D] px-2.5 py-1.5 text-xs text-white focus:border-cyan-400 focus:outline-none"
+                        >
+                          <option value="auto">
+                            {uiLang === "km"
+                              ? "ស៊ីគ្នាស្វ័យប្រវត្តិ (Auto)"
+                              : "Auto Match Video"}
+                          </option>
+                          <option value="match_subtitle">
+                            {uiLang === "km"
+                              ? "តម្រឹមចន្លោះពេលតឹងរ៉ឹង"
+                              : "Strict Subtitle Timing"}
+                          </option>
+                          <option value="manual">
+                            {uiLang === "km"
+                              ? "រក្សាល្បឿនដើម (Manual)"
+                              : "Manual Offset Only"}
+                          </option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={
+                        busyAction !== null || activeProject.segments.length === 0
+                      }
+                      onClick={() =>
+                        runApiStep(
+                          "dub-voice",
+                          "/api/voices/dub-project",
+                          {
+                            projectId: activeProject.id,
+                            speakingSpeed: settings.speakingSpeed,
+                            audioOffsetMs: settings.audioOffsetMs,
+                            timingSync: aiTimingSync,
+                            overrideVoiceName: aiVoiceSelect,
+                            ttsVoiceGender: settings.ttsVoiceGender,
+                            ttsProvider,
+                          },
+                          ttsProvider === "free"
+                            ? uiLang === "km"
+                              ? "បានបង្កើតសំឡេង AI Voice (Free) ស៊ីគ្នានឹងវីដេអូរួចរាល់!"
+                              : "Timing-synced AI Voice (Free) generated!"
+                            : uiLang === "km"
+                              ? "បានបង្កើតសំឡេង AI Voice ស៊ីគ្នានឹងវីដេអូរួចរាល់!"
+                              : "Timing-synced AI Voice generated!"
+                        )
+                      }
+                      className={`flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition-colors disabled:opacity-45 whitespace-nowrap ${
+                        ttsProvider === "free"
+                          ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30"
+                          : "border-cyan-400/50 bg-cyan-500/20 text-cyan-100 hover:bg-cyan-500/30"
+                      }`}
+                    >
+                      {busyAction === "dub-voice" ? (
+                        <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                      ) : (
+                        <Volume2 className="h-4 w-4 shrink-0" />
+                      )}
+                      <span className="truncate tabular-nums">
+                        {busyAction === "dub-voice"
+                          ? uiLang === "km"
+                            ? `កំពុងបង្កើតសំឡេង (${activeProject.progress}%)...`
+                            : `Generating Voice (${activeProject.progress}%)...`
+                          : ttsProvider === "free"
+                            ? uiLang === "km"
+                              ? "AI Voice (Free) · បង្កើតសំឡេងឥតគិតថ្លៃ (រក្សា Timing)"
+                              : "AI Voice (Free) · Generate Free Speech (Timing Sync)"
+                            : uiLang === "km"
+                              ? "AI Voice · បង្កើតសំឡេងថ្មី (TTS · រក្សា Timing)"
+                              : "AI Voice · Generate Speech (Timing Sync)"}
+                      </span>
+                    </button>
+
+                    <p className="text-[11px] leading-relaxed text-slate-400">
+                      {ttsProvider === "free"
+                        ? uiLang === "km"
+                          ? "ប្រើម៉ាស៊ីន AI Voice (Free) ឥតគិតថ្លៃ ១០០% មិនប្រើ Gemini API Key ឬកំណត់ចំនួនឡើយ ហើយនៅតែរក្សា Timing ស៊ីគ្នាជាមួយវីដេអូ។"
+                          : "100% Free Neural & Standard Khmer TTS (no Gemini API key or quota used), synchronized with video segment timing."
+                        : uiLang === "km"
+                          ? "បំប្លែងអត្ថបទដែលបានបកប្រែទៅជាសំឡេង ដោយព្យាយាមរក្សាចន្លោះពេល (Timing) ឱ្យស៊ីគ្នាជាមួយវីដេអូ។"
+                          : "Converts translated dialogue into speech while keeping segment timing synced with the video."}
+                    </p>
+
+                    {activeProject.files.khmerVoice && (
+                      <div className="space-y-2 pt-1">
+                        <audio
+                          key={`${activeProject.files.khmerVoice}-${activeProject.updatedAt}`}
+                          controls
+                          src={`/api/projects/${activeProject.id}/files/${encodeURIComponent(
+                            activeProject.files.khmerVoice
+                          )}?v=${encodeURIComponent(activeProject.updatedAt)}`}
+                          className="h-9 w-full rounded-lg"
+                        />
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="truncate text-slate-400">
+                            {uiLang === "km"
+                              ? "នាំចេញសំឡេង TTS ដាច់ដោយឡែក៖"
+                              : "Export TTS audio separately:"}
+                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <a
+                              href={`/api/projects/${encodeURIComponent(
+                                activeProject.id
+                              )}/voice-track/export?format=wav`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#243B61] bg-[#15243D] px-2.5 py-1 font-semibold text-cyan-200 hover:border-cyan-400/50 whitespace-nowrap"
+                            >
+                              <Download className="h-3 w-3" />
+                              <span>WAV</span>
+                            </a>
+                            <a
+                              href={`/api/projects/${encodeURIComponent(
+                                activeProject.id
+                              )}/voice-track/export?format=mp3`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 font-semibold text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap"
+                            >
+                              <Download className="h-3 w-3" />
+                              <span>MP3</span>
+                            </a>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Quick Original Audio Mute & MP4 Download */}
@@ -794,12 +1141,48 @@ export function AiStudioView({
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-mono-num text-cyan-300">
-                        {seg.startSec.toFixed(1)}s → {seg.endSec.toFixed(1)}s
+                        #{idx + 1} · {seg.startSec.toFixed(1)}s → {seg.endSec.toFixed(1)}s
                       </span>
-                      <span className="font-semibold text-slate-200">
-                        {seg.speaker}
-                        {seg.uncertainSpeaker ? " (Verify)" : ""}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-slate-200">
+                          {seg.speaker}
+                          {seg.uncertainSpeaker ? " (Verify)" : ""}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={
+                            exportingAudioKey !== null ||
+                            !(seg.translatedText || seg.originalText || "").trim()
+                          }
+                          onClick={() => void handleExportSegmentAudio(idx, "wav")}
+                          title="Export this segment TTS audio as WAV"
+                          className="inline-flex items-center gap-1 rounded border border-[#243B61] bg-[#0D182C] px-2 py-0.5 text-[10px] font-semibold text-cyan-200 hover:border-cyan-400/50 disabled:opacity-45 whitespace-nowrap"
+                        >
+                          {exportingAudioKey === `seg-${idx}-wav` ? (
+                            <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                          ) : (
+                            <Download className="h-2.5 w-2.5" />
+                          )}
+                          <span>WAV</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            exportingAudioKey !== null ||
+                            !(seg.translatedText || seg.originalText || "").trim()
+                          }
+                          onClick={() => void handleExportSegmentAudio(idx, "mp3")}
+                          title="Export this segment TTS audio as MP3"
+                          className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-45 whitespace-nowrap"
+                        >
+                          {exportingAudioKey === `seg-${idx}-mp3` ? (
+                            <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                          ) : (
+                            <Download className="h-2.5 w-2.5" />
+                          )}
+                          <span>MP3</span>
+                        </button>
+                      </div>
                     </div>
                     <p className="text-xs text-slate-300">{seg.originalText}</p>
                     <textarea
@@ -963,8 +1346,11 @@ export function AiStudioView({
                               scriptText: activeRecap.fullScript,
                               voiceName: selectedVoice,
                               speakingSpeed: settings.speakingSpeed,
+                              ttsProvider,
                             },
-                            "Khmer narrator voiceover saved!"
+                            ttsProvider === "free"
+                              ? "Free Khmer narrator voiceover saved!"
+                              : "Khmer narrator voiceover saved!"
                           )
                         }
                         className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#15243D] border border-cyan-400/40 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-50"
@@ -973,9 +1359,34 @@ export function AiStudioView({
                         <span>
                           {busyAction === "recap-tts"
                             ? "Synthesizing..."
-                            : "Narrator Voice"}
+                            : ttsProvider === "free"
+                              ? "Narrator Voice (Free)"
+                              : "Narrator Voice"}
                         </span>
                       </button>
+
+                      {activeProject.files.khmerVoice && (
+                        <>
+                          <a
+                            href={`/api/projects/${encodeURIComponent(
+                              activeProject.id
+                            )}/voice-track/export?format=wav`}
+                            className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[#243B61] bg-[#15243D] px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:border-cyan-400/50 whitespace-nowrap"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>WAV</span>
+                          </a>
+                          <a
+                            href={`/api/projects/${encodeURIComponent(
+                              activeProject.id
+                            )}/voice-track/export?format=mp3`}
+                            className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>MP3</span>
+                          </a>
+                        </>
+                      )}
 
                       <button
                         type="button"
@@ -1103,15 +1514,43 @@ export function AiStudioView({
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           {/* Voice Preview & Export */}
           <div className="lg:col-span-7 rounded-2xl border border-[#1E3252] bg-[#0D182C] p-5 space-y-4">
-            <div>
-              <h2 className="text-sm font-bold text-white">
-                {uiLang === "km"
-                  ? "ស្ទូឌីយោបង្កើតសំឡេង AI ខ្មែរ"
-                  : "Khmer AI Voice Generator"}
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-400">
-                Provider: Gemini 3.8 Flash Lite TTS (Real WAV Output · Khmer Supported)
-              </p>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-white">
+                  {uiLang === "km"
+                    ? "ស្ទូឌីយោបង្កើតសំឡេង AI ខ្មែរ"
+                    : "Khmer AI Voice Generator"}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  {ttsProvider === "free"
+                    ? "Provider: AI Voice (Free · Neural & Standard Khmer TTS · No API Key)"
+                    : "Provider: Gemini 3.8 Flash Lite TTS (Real WAV/MP3 Output · Khmer Supported)"}
+                </p>
+              </div>
+              <div className="inline-flex rounded-xl border border-[#243B61] bg-[#091221] p-1 text-xs shrink-0">
+                <button
+                  type="button"
+                  onClick={() => switchTtsProvider("gemini")}
+                  className={`rounded-lg px-3 py-1 font-semibold whitespace-nowrap ${
+                    ttsProvider === "gemini"
+                      ? "bg-cyan-500/25 text-cyan-200"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  Gemini TTS
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchTtsProvider("free")}
+                  className={`rounded-lg px-3 py-1 font-semibold whitespace-nowrap ${
+                    ttsProvider === "free"
+                      ? "bg-emerald-500/25 text-emerald-200"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  AI Voice (Free)
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1124,7 +1563,7 @@ export function AiStudioView({
                   onChange={(e) => setSelectedVoice(e.target.value)}
                   className="w-full rounded-xl border border-[#243B61] bg-[#15243D] px-3 py-2 text-xs text-white"
                 >
-                  {VOICE_CATALOG.map((v) => (
+                  {activeVoiceCatalog.map((v) => (
                     <option key={v.id} value={v.id}>
                       {v.name}
                     </option>
@@ -1214,19 +1653,41 @@ export function AiStudioView({
               </button>
 
               {generatedAudioB64 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    downloadBase64WavFile(
-                      generatedAudioB64,
-                      `kiksma_voice_${selectedVoice.toLowerCase()}.wav`
-                    )
-                  }
-                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#243B61] bg-[#15243D] px-4 py-2 text-xs font-semibold text-cyan-200 hover:border-cyan-400/50"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Export WAV</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void downloadBase64AudioAsFormat(
+                        generatedAudioB64,
+                        `kiksma_voice_${selectedVoice.toLowerCase()}`,
+                        "wav"
+                      )
+                    }
+                    className="inline-flex min-h-[42px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#243B61] bg-[#15243D] px-4 py-2 text-xs font-semibold text-cyan-200 hover:border-cyan-400/50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Export WAV</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exportingAudioKey === "standalone-mp3"}
+                    onClick={() =>
+                      void downloadBase64AudioAsFormat(
+                        generatedAudioB64,
+                        `kiksma_voice_${selectedVoice.toLowerCase()}`,
+                        "mp3"
+                      )
+                    }
+                    className="inline-flex min-h-[42px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                  >
+                    {exportingAudioKey === "standalone-mp3" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
+                    <span>Export MP3</span>
+                  </button>
+                </>
               )}
             </div>
 
@@ -1236,6 +1697,51 @@ export function AiStudioView({
                 src={`data:audio/wav;base64,${generatedAudioB64}`}
                 className="w-full h-10 rounded-xl"
               />
+            )}
+
+            {activeProject?.files.khmerVoice && (
+              <div className="border-t border-[#1E3252] pt-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold text-white">
+                      {uiLang === "km"
+                        ? "ឯកសារសំឡេង TTS របស់គម្រោង (ដាច់ដោយឡែកពី MP4)"
+                        : "Project Generated TTS Track (Separate from Video Render)"}
+                    </h3>
+                    <p className="text-[11px] text-slate-400">
+                      {activeProject.title} · {activeProject.files.khmerVoice}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <a
+                      href={`/api/projects/${encodeURIComponent(
+                        activeProject.id
+                      )}/voice-track/export?format=wav`}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#243B61] bg-[#15243D] px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:border-cyan-400/50 whitespace-nowrap"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Export WAV</span>
+                    </a>
+                    <a
+                      href={`/api/projects/${encodeURIComponent(
+                        activeProject.id
+                      )}/voice-track/export?format=mp3`}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 whitespace-nowrap"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Export MP3</span>
+                    </a>
+                  </div>
+                </div>
+                <audio
+                  key={`${activeProject.files.khmerVoice}-${activeProject.updatedAt}-studio`}
+                  controls
+                  src={`/api/projects/${activeProject.id}/files/${encodeURIComponent(
+                    activeProject.files.khmerVoice
+                  )}?v=${encodeURIComponent(activeProject.updatedAt)}`}
+                  className="w-full h-9 rounded-lg"
+                />
+              </div>
             )}
           </div>
 

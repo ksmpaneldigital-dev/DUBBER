@@ -153,6 +153,79 @@ export async function adjustWavSpeedAndOffset(
   await execFileAsync("ffmpeg", args);
 }
 
+export async function convertWavToMp3(
+  inputWavPath: string,
+  outputMp3Path: string
+): Promise<void> {
+  await execFileAsync("ffmpeg", [
+    "-y",
+    "-i",
+    inputWavPath,
+    "-vn",
+    "-acodec",
+    "libmp3lame",
+    "-ab",
+    "192k",
+    "-ar",
+    "24000",
+    outputMp3Path,
+  ]);
+}
+
+export async function convertWavBufferToMp3Buffer(
+  wavBuffer: Buffer,
+  tempDir: string
+): Promise<Buffer> {
+  if (!fs.existsSync(tempDir)) {
+    fs.mkdirSync(tempDir, { recursive: true });
+  }
+  const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const tmpIn = path.join(tempDir, `conv_in_${suffix}.wav`);
+  const tmpOut = path.join(tempDir, `conv_out_${suffix}.mp3`);
+  try {
+    fs.writeFileSync(tmpIn, wavBuffer);
+    await convertWavToMp3(tmpIn, tmpOut);
+    return fs.readFileSync(tmpOut);
+  } finally {
+    if (fs.existsSync(tmpIn)) fs.unlinkSync(tmpIn);
+    if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+  }
+}
+
+export async function convertAudioBufferToWavBuffer(
+  audioBuffer: Buffer,
+  inputExt: string,
+  tempDir: string
+): Promise<Buffer> {
+  if (!fs.existsSync(tempDir)) {
+    fs.mkdirSync(tempDir, { recursive: true });
+  }
+  const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const safeExt = inputExt.startsWith(".") ? inputExt : `.${inputExt}`;
+  const tmpIn = path.join(tempDir, `free_in_${suffix}${safeExt}`);
+  const tmpOut = path.join(tempDir, `free_out_${suffix}.wav`);
+  try {
+    fs.writeFileSync(tmpIn, audioBuffer);
+    await execFileAsync("ffmpeg", [
+      "-y",
+      "-i",
+      tmpIn,
+      "-vn",
+      "-ar",
+      "24000",
+      "-ac",
+      "1",
+      "-c:a",
+      "pcm_s16le",
+      tmpOut,
+    ]);
+    return fs.readFileSync(tmpOut);
+  } finally {
+    if (fs.existsSync(tmpIn)) fs.unlinkSync(tmpIn);
+    if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+  }
+}
+
 async function probeAudioDurationSec(wavPath: string): Promise<number> {
   try {
     const { stdout } = await execFileAsync("ffprobe", [
@@ -184,30 +257,48 @@ export async function mixTimedWavClips(
 
   const baseSpeed = Math.min(2.0, Math.max(0.5, speed || 1.0));
   const clipSpeeds: number[] = [];
+  const clipMaxDurs: Array<number | null> = [];
 
-  for (const clip of clips) {
+  for (let i = 0; i < clips.length; i++) {
+    const clip = clips[i];
+    const nextClip = clips[i + 1];
     let targetSpeed = baseSpeed;
+    let maxDur: number | null = null;
+
     if (
       timingSync !== "manual" &&
       typeof clip.endSec === "number" &&
       clip.endSec > clip.startSec
     ) {
       const actualDur = await probeAudioDurationSec(clip.wavPath);
-      const slotDur = Math.max(0.6, clip.endSec - clip.startSec);
+      const subtitleSlot = Math.max(0.6, clip.endSec - clip.startSec);
+      const nextGap = nextClip
+        ? Math.max(subtitleSlot, nextClip.startSec - clip.startSec - 0.06)
+        : subtitleSlot * 1.35;
+      const targetWindow =
+        timingSync === "match_subtitle" ? subtitleSlot : Math.min(nextGap, subtitleSlot * 1.25);
       const effectiveDur = actualDur / baseSpeed;
-      if (actualDur > 0 && effectiveDur > slotDur * 1.05) {
-        const maxCap = timingSync === "match_subtitle" ? 1.6 : 1.45;
-        targetSpeed = Math.min(maxCap, Math.max(baseSpeed, actualDur / slotDur));
+
+      if (actualDur > 0 && effectiveDur > targetWindow * 1.04) {
+        const maxCap = timingSync === "match_subtitle" ? 1.85 : 1.55;
+        targetSpeed = Math.min(maxCap, Math.max(baseSpeed, actualDur / targetWindow));
+      }
+
+      if (actualDur > 0 && actualDur / targetSpeed > nextGap + 0.05) {
+        maxDur = Math.max(0.4, nextGap);
       }
     }
+
     clipSpeeds.push(targetSpeed);
+    clipMaxDurs.push(maxDur);
   }
 
   if (
     clips.length === 1 &&
     clips[0].startSec <= 0.1 &&
     offsetMs === 0 &&
-    Math.abs(clipSpeeds[0] - 1) < 0.01
+    Math.abs(clipSpeeds[0] - 1) < 0.01 &&
+    clipMaxDurs[0] === null
   ) {
     fs.copyFileSync(clips[0].wavPath, outputWavPath);
     return;
@@ -221,9 +312,17 @@ export async function mixTimedWavClips(
     args.push("-i", clip.wavPath);
     const delayMs = Math.max(0, Math.round(clip.startSec * 1000 + offsetMs));
     const clipSpd = clipSpeeds[index];
+    const maxDur = clipMaxDurs[index];
     const chain: string[] = [];
     if (Math.abs(clipSpd - 1.0) > 0.01) {
       chain.push(`atempo=${clipSpd.toFixed(2)}`);
+    }
+    if (maxDur !== null && maxDur > 0.3) {
+      const fadeStart = Math.max(0.05, maxDur - 0.06);
+      chain.push(
+        `atrim=0:${maxDur.toFixed(3)}`,
+        `afade=t=out:st=${fadeStart.toFixed(3)}:d=0.06`
+      );
     }
     if (delayMs > 0) {
       chain.push(`adelay=${delayMs}|${delayMs}`);

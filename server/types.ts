@@ -32,6 +32,7 @@ export interface EngineSettings {
   whisperDiagnostics: "off" | "basic" | "detailed";
   translationMode: "direct" | "natural" | "condense" | "context" | "recap";
   targetLanguage: string;
+  ttsProvider?: "gemini" | "free";
   ttsVoiceGender: "male" | "female" | "auto" | "custom";
   speakerDiarization: boolean;
   speakingSpeed: number;
@@ -101,6 +102,7 @@ export interface ProjectRecord {
     thumbnail?: string;
     extractedAudio?: string;
     khmerVoice?: string;
+    khmerVoiceMp3?: string;
     subtitlesSrt?: string;
     dubbedVideo?: string;
     recapVideo?: string;

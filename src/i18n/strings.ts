@@ -67,6 +67,7 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   whisperDiagnostics: "basic",
   translationMode: "natural",
   targetLanguage: "km",
+  ttsProvider: "gemini",
   ttsVoiceGender: "auto",
   speakerDiarization: true,
   speakingSpeed: 1.0,
@@ -79,6 +80,49 @@ export const DEFAULT_ENGINE_SETTINGS: EngineSettings = {
   separateMode: "cpu",
   gpuHardwareAcceleration: false,
 };
+
+export const FREE_VOICE_CATALOG = [
+  {
+    id: "km-KH-SreymomNeural",
+    name: "Sreymom Neural · នារីខ្មែរ (Free)",
+    gender: "female",
+    provider: "AI Voice (Free · Neural TTS)",
+    noteKm: "សំឡេងនារីខ្មែរធម្មជាតិ ឥតគិតថ្លៃ ១០០% (មិនបាច់ប្រើ API Key)",
+    noteEn: "Free Khmer Female Neural voice (no API key needed)",
+  },
+  {
+    id: "km-KH-PisethNeural",
+    name: "Piseth Neural · បុរសខ្មែរ (Free)",
+    gender: "male",
+    provider: "AI Voice (Free · Neural TTS)",
+    noteKm: "សំឡេងបុរសខ្មែរច្បាស់ល្អ ឥតគិតថ្លៃ ១០០% (មិនបាច់ប្រើ API Key)",
+    noteEn: "Free Khmer Male Neural voice (no API key needed)",
+  },
+  {
+    id: "en-US-JennyNeural",
+    name: "Jenny Neural · English Female (Free)",
+    gender: "female",
+    provider: "AI Voice (Free · Neural TTS)",
+    noteKm: "សំឡេងនារីភាសាអង់គ្លេសឥតគិតថ្លៃ",
+    noteEn: "Free natural US English female voice",
+  },
+  {
+    id: "en-US-GuyNeural",
+    name: "Guy Neural · English Male (Free)",
+    gender: "male",
+    provider: "AI Voice (Free · Neural TTS)",
+    noteKm: "សំឡេងបុរសភាសាអង់គ្លេសឥតគិតថ្លៃ",
+    noteEn: "Free natural US English male voice",
+  },
+  {
+    id: "gtts-free",
+    name: "Multi-Language Standard TTS (Free)",
+    gender: "female",
+    provider: "AI Voice (Free · Fallback)",
+    noteKm: "សំឡេងឥតគិតថ្លៃគាំទ្រខ្មែរ អង់គ្លេស ថៃ វៀតណាម ចិន ជប៉ុន កូរ៉េ",
+    noteEn: "Free multi-language TTS engine (no API key needed)",
+  },
+];
 
 export const VOICE_CATALOG = [
   {

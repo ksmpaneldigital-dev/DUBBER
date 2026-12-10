@@ -17,6 +17,7 @@ import {
   transcribeAudioFile,
   translateSubtitleSegments,
 } from "./server/aiService.ts";
+import { generateFreeSpeechWavBuffer } from "./server/freeTtsService.ts";
 import {
   clearAllKeySlots,
   clearKeySlot,
@@ -30,6 +31,8 @@ import {
   buildSrtContent,
   buildVttContent,
   checkFfmpegAvailable,
+  convertWavBufferToMp3Buffer,
+  convertWavToMp3,
   extractAudio,
   extractThumbnail,
   mixTimedWavClips,
@@ -168,6 +171,19 @@ async function startServer() {
           khmerSupported: true,
           voices: ["Kore", "Puck", "Charon", "Fenrir", "Zephyr"],
           status: ready ? "ready" : "missing_key",
+        },
+        {
+          id: "free-neural-tts",
+          name: "AI Voice (Free · Neural & Standard TTS)",
+          khmerSupported: true,
+          voices: [
+            "km-KH-SreymomNeural",
+            "km-KH-PisethNeural",
+            "en-US-JennyNeural",
+            "en-US-GuyNeural",
+            "gtts-free",
+          ],
+          status: "ready",
         },
       ],
     });
@@ -573,7 +589,9 @@ async function startServer() {
           ? "video/mp4"
           : ext === ".wav"
             ? "audio/wav"
-            : "text/plain; charset=utf-8";
+            : ext === ".mp3"
+              ? "audio/mpeg"
+              : "text/plain; charset=utf-8";
       const uploadName = `${project.folderName}_${safeFile}`;
       const boundary = `kiksma_${Date.now().toString(16)}`;
       const metadataPart = JSON.stringify({
@@ -780,6 +798,11 @@ async function startServer() {
         fs.mkdirSync(tempClipsDir, { recursive: true });
       }
 
+      const segmentsAudioDir = path.join(dir, "tts_segments");
+      if (!fs.existsSync(segmentsAudioDir)) {
+        fs.mkdirSync(segmentsAudioDir, { recursive: true });
+      }
+
       const timedClips: Array<{
         startSec: number;
         endSec?: number;
@@ -796,14 +819,32 @@ async function startServer() {
           const voiceName =
             project.speakerVoices[seg.speaker] ||
             (settings.ttsVoiceGender === "male" ? "Charon" : "Kore");
-          const wavBuf = await generateSpeechWavBuffer({
-            text: seg.translatedText || seg.originalText,
-            voiceName,
-            style: "Natural expressive movie dubbing voice",
-          });
+          const segText = seg.translatedText || seg.originalText;
+          const wavBuf =
+            settings.ttsProvider === "free"
+              ? await generateFreeSpeechWavBuffer({
+                  text: segText,
+                  voiceName,
+                  targetLanguage: project.targetLanguage,
+                  gender: settings.ttsVoiceGender,
+                })
+              : await generateSpeechWavBuffer({
+                  text: segText,
+                  voiceName,
+                  style: "Natural expressive movie dubbing voice",
+                });
           fs.writeFileSync(clipPath, wavBuf);
+          fs.writeFileSync(
+            path.join(
+              segmentsAudioDir,
+              `seg_${String(i + 1).padStart(3, "0")}.wav`
+            ),
+            wavBuf
+          );
           if (i < project.segments.length - 1) {
-            await new Promise((r) => setTimeout(r, 250));
+            await new Promise((r) =>
+              setTimeout(r, settings.ttsProvider === "free" ? 40 : 250)
+            );
           }
         }
         timedClips.push({
@@ -832,7 +873,11 @@ async function startServer() {
         settings.timingSync || "auto"
       );
       fs.rmSync(tempClipsDir, { recursive: true, force: true });
+      const voiceMp3Name = "Khmer_Voice.mp3";
+      const voiceMp3Path = path.join(dir, voiceMp3Name);
+      await convertWavToMp3(voiceWavPath, voiceMp3Path);
       project.files.khmerVoice = voiceWavName;
+      project.files.khmerVoiceMp3 = voiceMp3Name;
       saveProjectSettings(project);
       checkCancel();
 
@@ -1027,31 +1072,53 @@ async function startServer() {
         voiceName = "Kore",
         style = "Clear, expressive Khmer narrator voice",
         speed = 1.0,
+        format = "wav",
+        ttsProvider = "gemini",
+        targetLanguage = "km",
       } = req.body as {
         text: string;
         voiceName?: string;
         style?: string;
         speed?: number;
+        format?: "wav" | "mp3";
+        ttsProvider?: "gemini" | "free";
+        targetLanguage?: string;
       };
 
-      const wavBuffer = await generateSpeechWavBuffer({ text, voiceName, style });
+      let wavBuffer =
+        ttsProvider === "free"
+          ? await generateFreeSpeechWavBuffer({
+              text,
+              voiceName,
+              targetLanguage,
+            })
+          : await generateSpeechWavBuffer({ text, voiceName, style });
       if (Math.abs((speed || 1.0) - 1.0) > 0.02) {
         const tmpIn = path.join(TEMP_UPLOADS, `tts_in_${Date.now()}.wav`);
         const tmpOut = path.join(TEMP_UPLOADS, `tts_out_${Date.now()}.wav`);
         fs.writeFileSync(tmpIn, wavBuffer);
         await adjustWavSpeedAndOffset(tmpIn, tmpOut, speed, 0);
-        const adjusted = fs.readFileSync(tmpOut);
-        fs.unlinkSync(tmpIn);
-        fs.unlinkSync(tmpOut);
+        wavBuffer = fs.readFileSync(tmpOut);
+        if (fs.existsSync(tmpIn)) fs.unlinkSync(tmpIn);
+        if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+      }
+
+      if (format === "mp3") {
+        const mp3Buffer = await convertWavBufferToMp3Buffer(
+          wavBuffer,
+          TEMP_UPLOADS
+        );
         return res.json({
-          audioBase64: adjusted.toString("base64"),
-          mimeType: "audio/wav",
+          audioBase64: mp3Buffer.toString("base64"),
+          mimeType: "audio/mpeg",
+          format: "mp3",
         });
       }
 
       res.json({
         audioBase64: wavBuffer.toString("base64"),
         mimeType: "audio/wav",
+        format: "wav",
       });
     } catch (err) {
       const { status, message } = formatError(err);
@@ -1059,72 +1126,470 @@ async function startServer() {
     }
   });
 
-  app.post("/api/voices/dub-project", async (req, res) => {
+  app.post("/api/voices/export-audio", async (req, res) => {
     try {
       const {
-        projectId,
-        speakingSpeed = 1.0,
-        audioOffsetMs = 0,
-        timingSync = "auto",
+        audioBase64,
+        format = "wav",
+        filename = "kiksma_voice",
       } = req.body as {
-        projectId: string;
-        speakingSpeed?: number;
-        audioOffsetMs?: number;
-        timingSync?: "auto" | "match_subtitle" | "manual";
+        audioBase64?: string;
+        format?: "wav" | "mp3";
+        filename?: string;
       };
-      const project = findProjectById(projectId);
-      if (!project) return res.status(404).json({ error: "Project not found." });
-      if (project.segments.length === 0) {
-        return res.status(400).json({ error: "No dialogue segments available." });
+      if (!audioBase64 || typeof audioBase64 !== "string") {
+        return res.status(400).json({ error: "audioBase64 is required." });
       }
 
-      const dir = getProjectDir(project.folderName);
-      const tempClipsDir = path.join(dir, "_clips");
-      if (!fs.existsSync(tempClipsDir)) {
-        fs.mkdirSync(tempClipsDir, { recursive: true });
+      const rawBase = path.basename(filename).replace(/[^a-zA-Z0-9._-]/g, "_");
+      const baseName = rawBase.replace(/\.(wav|mp3)$/i, "") || "kiksma_voice";
+      const wavBuf = Buffer.from(audioBase64, "base64");
+
+      if (format === "mp3") {
+        const mp3Buf = await convertWavBufferToMp3Buffer(wavBuf, TEMP_UPLOADS);
+        res.setHeader("Content-Type", "audio/mpeg");
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; filename="${baseName}.mp3"`
+        );
+        return res.send(mp3Buf);
       }
 
-      const timedClips: Array<{
-        startSec: number;
-        endSec?: number;
-        wavPath: string;
-      }> = [];
-      for (let i = 0; i < project.segments.length; i++) {
-        const seg = project.segments[i];
-        const voiceName = project.speakerVoices[seg.speaker] || "Kore";
-        const wavBuf = await generateSpeechWavBuffer({
-          text: seg.translatedText || seg.originalText,
-          voiceName,
-          style: "Natural expressive dubbing",
-        });
-        const clipPath = path.join(tempClipsDir, `clip_${i}.wav`);
-        fs.writeFileSync(clipPath, wavBuf);
-        timedClips.push({
-          startSec: seg.startSec,
-          endSec: seg.endSec,
-          wavPath: clipPath,
-        });
-      }
-
-      const voiceWavName = "Khmer_Voice.wav";
-      const voiceWavPath = path.join(dir, voiceWavName);
-      await mixTimedWavClips(
-        timedClips,
-        voiceWavPath,
-        speakingSpeed,
-        audioOffsetMs,
-        timingSync
+      res.setHeader("Content-Type", "audio/wav");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="${baseName}.wav"`
       );
-      fs.rmSync(tempClipsDir, { recursive: true, force: true });
-
-      project.files.khmerVoice = voiceWavName;
-      saveProjectSettings(project);
-      appendProjectLog(project.folderName, "Generated multi-speaker Khmer_Voice.wav");
-      res.json({ project });
+      return res.send(wavBuf);
     } catch (err) {
       const { status, message } = formatError(err);
       res.status(status).json({ error: message });
     }
+  });
+
+  async function synthesizeProjectVoiceTrack(params: {
+    project: ProjectRecord;
+    speakingSpeed: number;
+    audioOffsetMs: number;
+    timingSync: "auto" | "match_subtitle" | "manual";
+    overrideVoiceName?: string;
+    ttsVoiceGender?: "auto" | "female" | "male" | "custom";
+    onlyTranslated?: boolean;
+    ttsProvider?: "gemini" | "free";
+  }): Promise<{ project: ProjectRecord; synthesizedCount: number }> {
+    const {
+      project,
+      speakingSpeed,
+      audioOffsetMs,
+      timingSync,
+      overrideVoiceName,
+      ttsVoiceGender = "auto",
+      onlyTranslated = false,
+      ttsProvider = "gemini",
+    } = params;
+
+    if (project.segments.length === 0) {
+      throw Object.assign(new Error("No dialogue segments available."), {
+        status: 400,
+      });
+    }
+
+    const speakableSegments = project.segments.filter((s) =>
+      onlyTranslated
+        ? Boolean(s.translatedText?.trim())
+        : Boolean((s.translatedText || s.originalText || "").trim())
+    );
+    if (speakableSegments.length === 0) {
+      throw Object.assign(
+        new Error(
+          onlyTranslated
+            ? "No translated subtitle segments available for TTS."
+            : "No dialogue text to synthesize."
+        ),
+        { status: 400 }
+      );
+    }
+
+    const dir = getProjectDir(project.folderName);
+    const tempClipsDir = path.join(dir, "_clips");
+    if (fs.existsSync(tempClipsDir)) {
+      fs.rmSync(tempClipsDir, { recursive: true, force: true });
+    }
+    fs.mkdirSync(tempClipsDir, { recursive: true });
+
+    const segmentsAudioDir = path.join(dir, "tts_segments");
+    if (fs.existsSync(segmentsAudioDir)) {
+      fs.rmSync(segmentsAudioDir, { recursive: true, force: true });
+    }
+    fs.mkdirSync(segmentsAudioDir, { recursive: true });
+
+    project.status = "Generating Voice";
+    project.progress = 10;
+    project.errorMessage = undefined;
+    saveProjectSettings(project);
+    appendProjectLog(
+      project.folderName,
+      `Synthesizing AI Voice [${ttsProvider === "free" ? "FREE" : "Gemini"}] (${speakableSegments.length} segments, timingSync=${timingSync}, speed=${speakingSpeed}x)...`
+    );
+
+    const timedClips: Array<{
+      startSec: number;
+      endSec?: number;
+      wavPath: string;
+    }> = [];
+
+    for (let i = 0; i < speakableSegments.length; i++) {
+      const seg = speakableSegments[i];
+      const segOriginalIndex = project.segments.findIndex(
+        (item) => item.id === seg.id
+      );
+      const persistIdx = segOriginalIndex >= 0 ? segOriginalIndex : i;
+      const spokenText = (
+        onlyTranslated ? seg.translatedText : seg.translatedText || seg.originalText
+      ).trim();
+      const voiceName =
+        overrideVoiceName && overrideVoiceName !== "auto"
+          ? overrideVoiceName
+          : project.speakerVoices[seg.speaker] ||
+            (ttsVoiceGender === "male" ? "Charon" : "Kore");
+
+      const wavBuf =
+        ttsProvider === "free"
+          ? await generateFreeSpeechWavBuffer({
+              text: spokenText,
+              voiceName,
+              targetLanguage: project.targetLanguage,
+              gender: ttsVoiceGender,
+            })
+          : await generateSpeechWavBuffer({
+              text: spokenText,
+              voiceName,
+              style: "Natural expressive movie dubbing voice",
+            });
+      const clipPath = path.join(tempClipsDir, `clip_${i}.wav`);
+      fs.writeFileSync(clipPath, wavBuf);
+      fs.writeFileSync(
+        path.join(
+          segmentsAudioDir,
+          `seg_${String(persistIdx + 1).padStart(3, "0")}.wav`
+        ),
+        wavBuf
+      );
+      timedClips.push({
+        startSec: seg.startSec,
+        endSec: seg.endSec,
+        wavPath: clipPath,
+      });
+
+      project.progress = 10 + Math.round(((i + 1) / speakableSegments.length) * 70);
+      saveProjectSettings(project);
+
+      if (i < speakableSegments.length - 1) {
+        await new Promise((r) =>
+          setTimeout(r, ttsProvider === "free" ? 40 : 200)
+        );
+      }
+    }
+
+    project.status = "Synchronizing";
+    project.progress = 85;
+    saveProjectSettings(project);
+
+    const voiceWavName = "Khmer_Voice.wav";
+    const voiceWavPath = path.join(dir, voiceWavName);
+    await mixTimedWavClips(
+      timedClips,
+      voiceWavPath,
+      speakingSpeed,
+      audioOffsetMs,
+      timingSync
+    );
+    fs.rmSync(tempClipsDir, { recursive: true, force: true });
+
+    const voiceMp3Name = "Khmer_Voice.mp3";
+    const voiceMp3Path = path.join(dir, voiceMp3Name);
+    await convertWavToMp3(voiceWavPath, voiceMp3Path);
+
+    project.files.khmerVoice = voiceWavName;
+    project.files.khmerVoiceMp3 = voiceMp3Name;
+    project.status = project.files.dubbedVideo ? "Completed" : "Waiting";
+    project.progress = project.files.dubbedVideo ? 100 : 88;
+    saveProjectSettings(project);
+    appendProjectLog(
+      project.folderName,
+      `Generated timing-synced AI Voice track [${ttsProvider === "free" ? "FREE" : "Gemini"}] (${voiceWavName} + ${voiceMp3Name}) for ${timedClips.length} segments.`
+    );
+    return { project, synthesizedCount: timedClips.length };
+  }
+
+  // Export project full TTS track separately as WAV or MP3
+  app.get("/api/projects/:id/voice-track/export", async (req, res) => {
+    try {
+      const project = findProjectById(req.params.id);
+      if (!project) return res.status(404).json({ error: "Project not found." });
+
+      const fmt = req.query.format === "mp3" ? "mp3" : "wav";
+      const dir = getProjectDir(project.folderName);
+      const wavName = project.files.khmerVoice || "Khmer_Voice.wav";
+      const wavPath = path.join(dir, wavName);
+
+      if (!fs.existsSync(wavPath)) {
+        return res.status(404).json({
+          error:
+            "Generated TTS voice track not found. Generate AI Voice first.",
+        });
+      }
+
+      if (fmt === "mp3") {
+        const mp3Name = project.files.khmerVoiceMp3 || "Khmer_Voice.mp3";
+        const mp3Path = path.join(dir, mp3Name);
+        const wavStat = fs.statSync(wavPath);
+        const needsConvert =
+          !fs.existsSync(mp3Path) || fs.statSync(mp3Path).mtimeMs < wavStat.mtimeMs;
+        if (needsConvert) {
+          await convertWavToMp3(wavPath, mp3Path);
+          project.files.khmerVoiceMp3 = mp3Name;
+          saveProjectSettings(project);
+        }
+        return res.download(mp3Path, `${project.folderName}_TTS_Voice.mp3`);
+      }
+
+      return res.download(wavPath, `${project.folderName}_TTS_Voice.wav`);
+    } catch (err) {
+      const { status, message } = formatError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // Export an individual subtitle segment's generated TTS track as WAV or MP3
+  app.get(
+    "/api/projects/:id/voice-segments/:segmentIndex/export",
+    async (req, res) => {
+      try {
+        const project = findProjectById(req.params.id);
+        if (!project)
+          return res.status(404).json({ error: "Project not found." });
+
+        const segIndex = Number(req.params.segmentIndex);
+        if (
+          !Number.isInteger(segIndex) ||
+          segIndex < 0 ||
+          segIndex >= project.segments.length
+        ) {
+          return res
+            .status(400)
+            .json({ error: "Invalid subtitle segment index." });
+        }
+
+        const seg = project.segments[segIndex];
+        const spokenText = (seg.translatedText || seg.originalText || "").trim();
+        if (!spokenText) {
+          return res
+            .status(400)
+            .json({ error: "Selected segment has no dialogue text." });
+        }
+
+        const fmt = req.query.format === "mp3" ? "mp3" : "wav";
+        const reqProvider = req.query.ttsProvider === "free" ? "free" : "gemini";
+        const overrideVoice =
+          typeof req.query.voiceName === "string" &&
+          req.query.voiceName !== "auto"
+            ? req.query.voiceName
+            : undefined;
+        const speedParam = Number(req.query.speed || 1.0);
+        const safeSpeed = Number.isFinite(speedParam)
+          ? Math.min(2.0, Math.max(0.5, speedParam))
+          : 1.0;
+
+        const dir = getProjectDir(project.folderName);
+        const segmentsAudioDir = path.join(dir, "tts_segments");
+        if (!fs.existsSync(segmentsAudioDir)) {
+          fs.mkdirSync(segmentsAudioDir, { recursive: true });
+        }
+
+        const padded = String(segIndex + 1).padStart(3, "0");
+        const wavPath = path.join(segmentsAudioDir, `seg_${padded}.wav`);
+        const mp3Path = path.join(segmentsAudioDir, `seg_${padded}.mp3`);
+
+        if (!fs.existsSync(wavPath) || fs.statSync(wavPath).size <= 44 || overrideVoice) {
+          const voiceName =
+            overrideVoice || project.speakerVoices[seg.speaker] || "Kore";
+          let wavBuf =
+            reqProvider === "free"
+              ? await generateFreeSpeechWavBuffer({
+                  text: spokenText,
+                  voiceName,
+                  targetLanguage: project.targetLanguage,
+                })
+              : await generateSpeechWavBuffer({
+                  text: spokenText,
+                  voiceName,
+                  style: "Natural expressive movie dubbing voice",
+                });
+          if (Math.abs(safeSpeed - 1.0) > 0.02) {
+            const tmpIn = path.join(TEMP_UPLOADS, `seg_in_${Date.now()}.wav`);
+            const tmpOut = path.join(TEMP_UPLOADS, `seg_out_${Date.now()}.wav`);
+            fs.writeFileSync(tmpIn, wavBuf);
+            await adjustWavSpeedAndOffset(tmpIn, tmpOut, safeSpeed, 0);
+            wavBuf = fs.readFileSync(tmpOut);
+            if (fs.existsSync(tmpIn)) fs.unlinkSync(tmpIn);
+            if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+          }
+          fs.writeFileSync(wavPath, wavBuf);
+        }
+
+        const downloadBase = `${project.folderName}_Segment_${padded}`;
+        if (fmt === "mp3") {
+          const wavStat = fs.statSync(wavPath);
+          if (
+            !fs.existsSync(mp3Path) ||
+            fs.statSync(mp3Path).mtimeMs < wavStat.mtimeMs
+          ) {
+            await convertWavToMp3(wavPath, mp3Path);
+          }
+          return res.download(mp3Path, `${downloadBase}.mp3`);
+        }
+
+        return res.download(wavPath, `${downloadBase}.wav`);
+      } catch (err) {
+        const { status, message } = formatError(err);
+        res.status(status).json({ error: message });
+      }
+    }
+  );
+
+  app.post("/api/voices/dub-project", async (req, res) => {
+    const {
+      projectId,
+      speakingSpeed = 1.0,
+      audioOffsetMs = 0,
+      timingSync = "auto",
+      overrideVoiceName,
+      ttsVoiceGender = "auto",
+      onlyTranslated = false,
+      ttsProvider = "gemini",
+    } = req.body as {
+      projectId: string;
+      speakingSpeed?: number;
+      audioOffsetMs?: number;
+      timingSync?: "auto" | "match_subtitle" | "manual";
+      overrideVoiceName?: string;
+      ttsVoiceGender?: "auto" | "female" | "male" | "custom";
+      onlyTranslated?: boolean;
+      ttsProvider?: "gemini" | "free";
+    };
+    const project = findProjectById(projectId);
+    if (!project) return res.status(404).json({ error: "Project not found." });
+
+    try {
+      const result = await synthesizeProjectVoiceTrack({
+        project,
+        speakingSpeed,
+        audioOffsetMs,
+        timingSync,
+        overrideVoiceName,
+        ttsVoiceGender,
+        onlyTranslated,
+        ttsProvider,
+      });
+      res.json(result);
+    } catch (err) {
+      project.status = "Failed";
+      project.errorMessage = formatError(err).message;
+      saveProjectSettings(project);
+      appendProjectLog(project.folderName, `AI Voice error: ${project.errorMessage}`);
+      const { status, message } = formatError(err);
+      res.status(status).json({ project, error: message });
+    }
+  });
+
+  app.post("/api/voices/batch-dub", async (req, res) => {
+    const {
+      projectIds,
+      speakingSpeed = 1.0,
+      audioOffsetMs = 0,
+      timingSync = "auto",
+      overrideVoiceName,
+      ttsVoiceGender = "auto",
+      onlyTranslated = true,
+      ttsProvider = "gemini",
+    } = req.body as {
+      projectIds?: string[];
+      speakingSpeed?: number;
+      audioOffsetMs?: number;
+      timingSync?: "auto" | "match_subtitle" | "manual";
+      overrideVoiceName?: string;
+      ttsVoiceGender?: "auto" | "female" | "male" | "custom";
+      onlyTranslated?: boolean;
+      ttsProvider?: "gemini" | "free";
+    };
+
+    const allProjects = listProjects();
+    const targets =
+      Array.isArray(projectIds) && projectIds.length > 0
+        ? projectIds
+            .map((id) => allProjects.find((p) => p.id === id))
+            .filter((p): p is ProjectRecord => Boolean(p))
+        : allProjects.filter((p) =>
+            onlyTranslated
+              ? p.segments.some((s) => Boolean(s.translatedText?.trim()))
+              : p.segments.length > 0
+          );
+
+    if (targets.length === 0) {
+      return res.status(400).json({
+        error: "No eligible projects with translated subtitle segments found.",
+      });
+    }
+
+    const results: Array<{
+      projectId: string;
+      title: string;
+      ok: boolean;
+      synthesizedCount?: number;
+      voiceFile?: string;
+      error?: string;
+    }> = [];
+
+    for (const proj of targets) {
+      try {
+        const out = await synthesizeProjectVoiceTrack({
+          project: proj,
+          speakingSpeed,
+          audioOffsetMs,
+          timingSync,
+          overrideVoiceName,
+          ttsVoiceGender,
+          onlyTranslated,
+          ttsProvider,
+        });
+        results.push({
+          projectId: proj.id,
+          title: proj.title,
+          ok: true,
+          synthesizedCount: out.synthesizedCount,
+          voiceFile: out.project.files.khmerVoice,
+        });
+      } catch (err) {
+        proj.status = "Failed";
+        proj.errorMessage = formatError(err).message;
+        saveProjectSettings(proj);
+        results.push({
+          projectId: proj.id,
+          title: proj.title,
+          ok: false,
+          error: proj.errorMessage,
+        });
+      }
+    }
+
+    res.json({
+      totalProjects: targets.length,
+      completedCount: results.filter((r) => r.ok).length,
+      failedCount: results.filter((r) => !r.ok).length,
+      results,
+      projects: listProjects(),
+    });
   });
 
   app.post("/api/render", async (req, res) => {
@@ -1347,32 +1812,48 @@ async function startServer() {
         scriptText,
         voiceName = "Kore",
         speakingSpeed = 1.0,
+        ttsProvider = "gemini",
       } = req.body as {
         projectId: string;
         scriptText: string;
         voiceName?: string;
         speakingSpeed?: number;
+        ttsProvider?: "gemini" | "free";
       };
       const project = findProjectById(projectId);
       if (!project) return res.status(404).json({ error: "Project not found." });
 
-      const wavBuf = await generateSpeechWavBuffer({
-        text: scriptText,
-        voiceName,
-        style: "Engaging dramatic Khmer movie recap narrator",
-      });
+      const wavBuf =
+        ttsProvider === "free"
+          ? await generateFreeSpeechWavBuffer({
+              text: scriptText,
+              voiceName,
+              targetLanguage: project.targetLanguage,
+            })
+          : await generateSpeechWavBuffer({
+              text: scriptText,
+              voiceName,
+              style: "Engaging dramatic Khmer movie recap narrator",
+            });
 
       const dir = getProjectDir(project.folderName);
       const voiceNameFile = "Khmer_Voice.wav";
+      const voiceMp3File = "Khmer_Voice.mp3";
       const outPath = path.join(dir, voiceNameFile);
+      const outMp3Path = path.join(dir, voiceMp3File);
       const tmpIn = path.join(TEMP_UPLOADS, `recap_tts_${Date.now()}.wav`);
       fs.writeFileSync(tmpIn, wavBuf);
       await adjustWavSpeedAndOffset(tmpIn, outPath, speakingSpeed, 0);
-      fs.unlinkSync(tmpIn);
+      if (fs.existsSync(tmpIn)) fs.unlinkSync(tmpIn);
+      await convertWavToMp3(outPath, outMp3Path);
 
       project.files.khmerVoice = voiceNameFile;
+      project.files.khmerVoiceMp3 = voiceMp3File;
       saveProjectSettings(project);
-      appendProjectLog(project.folderName, "Generated Khmer Story Recap voiceover.");
+      appendProjectLog(
+        project.folderName,
+        "Generated Khmer Story Recap voiceover (WAV + MP3)."
+      );
       res.json({ project });
     } catch (err) {
       const { status, message } = formatError(err);

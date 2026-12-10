@@ -805,6 +805,15 @@ export default function App() {
                 handleRequestNotificationPermission
               }
               onTestNotification={handleTestNotification}
+              projects={projects}
+              activeProjectId={activeProjectId}
+              onRefreshProjects={fetchProjects}
+              onJobStarted={() => setStudioJobWatch(true)}
+              onOpenStudioTab={(sub, projId) => {
+                if (projId) setActiveProjectId(projId);
+                setStudioSubTab(sub);
+                setActiveTab("studio");
+              }}
               googleUser={googleUser}
               needsGoogleAuth={needsGoogleAuth}
               driveAccessToken={driveAccessToken}

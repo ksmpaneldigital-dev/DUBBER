@@ -1,11 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { User } from "firebase/auth";
 import {
+  AudioWaveform,
   Bell,
   CheckCircle2,
   ClipboardPaste,
   Cloud,
   Cpu,
+  Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FolderSearch,
@@ -19,12 +22,16 @@ import {
   ShieldCheck,
   Sliders,
   Sparkles,
+  Square,
   Trash2,
+  Volume2,
 } from "lucide-react";
 import {
   DEFAULT_ENGINE_SETTINGS,
+  FREE_VOICE_CATALOG,
   RENDERING_PROFILES,
   TARGET_LANGUAGES,
+  VOICE_CATALOG,
 } from "../i18n/strings";
 import {
   ApiKeySlotPublic,
@@ -32,8 +39,10 @@ import {
   KeyPoolState,
   KeyRotationMode,
   NotificationPreferences,
+  ProjectRecord,
   ProviderStatus,
   RenderingProfile,
+  StudioSubTab,
   UiLang,
 } from "../types";
 import { BrowserNotificationPermission } from "../utils/notifications";
@@ -51,6 +60,11 @@ interface SettingsViewProps {
   notificationPermission: BrowserNotificationPermission;
   onRequestNotificationPermission: () => Promise<void>;
   onTestNotification: (outcome: "Completed" | "Failed") => void;
+  projects?: ProjectRecord[];
+  activeProjectId?: string | null;
+  onRefreshProjects?: () => Promise<void>;
+  onJobStarted?: () => void;
+  onOpenStudioTab?: (subTab: StudioSubTab, projectId?: string) => void;
   googleUser?: User | null;
   needsGoogleAuth?: boolean;
   driveAccessToken?: string | null;
@@ -74,6 +88,11 @@ export function SettingsView({
   notificationPermission,
   onRequestNotificationPermission,
   onTestNotification,
+  projects = [],
+  activeProjectId = null,
+  onRefreshProjects,
+  onJobStarted,
+  onOpenStudioTab,
   googleUser = null,
   needsGoogleAuth = false,
   driveAccessToken = null,
@@ -108,6 +127,36 @@ export function SettingsView({
     message: string;
   } | null>(null);
 
+  // Batch Text-to-Speech generation state
+  const [batchTtsProvider, setBatchTtsProvider] = useState<"gemini" | "free">(
+    settings.ttsProvider || "gemini"
+  );
+  const [batchVoiceSelect, setBatchVoiceSelect] = useState<string>("auto");
+  const [batchTargetScope, setBatchTargetScope] = useState<
+    "all_translated" | "single"
+  >("all_translated");
+  const [batchSelectedProjectId, setBatchSelectedProjectId] = useState<string>(
+    activeProjectId || ""
+  );
+  const [batchOnlyTranslated, setBatchOnlyTranslated] = useState<boolean>(true);
+  const [batchRunning, setBatchRunning] = useState<boolean>(false);
+  const batchStopRef = useRef<boolean>(false);
+  const [batchProgress, setBatchProgress] = useState<{
+    currentIndex: number;
+    total: number;
+    currentProjectId: string;
+    currentTitle: string;
+  } | null>(null);
+  const [batchResults, setBatchResults] = useState<
+    Array<{
+      projectId: string;
+      title: string;
+      ok: boolean;
+      synthesizedCount?: number;
+      message: string;
+    }>
+  >([]);
+
   async function fetchKeyPool() {
     try {
       const { res, data } = await fetchJsonWithRetry<KeyPoolState>(
@@ -124,6 +173,142 @@ export function SettingsView({
   useEffect(() => {
     void fetchKeyPool();
   }, []);
+
+  const projectsWithSubtitles = useMemo(() => {
+    return projects.filter((proj) => {
+      if (batchOnlyTranslated) {
+        return proj.segments.some(
+          (s) => (s.translatedText || "").trim().length > 0
+        );
+      }
+      return proj.segments.some(
+        (s) => (s.translatedText || s.originalText || "").trim().length > 0
+      );
+    });
+  }, [projects, batchOnlyTranslated]);
+
+  useEffect(() => {
+    if (projectsWithSubtitles.length === 0) return;
+    if (
+      !batchSelectedProjectId ||
+      !projectsWithSubtitles.some((p) => p.id === batchSelectedProjectId)
+    ) {
+      const preferred =
+        activeProjectId &&
+        projectsWithSubtitles.some((p) => p.id === activeProjectId)
+          ? activeProjectId
+          : projectsWithSubtitles[0].id;
+      setBatchSelectedProjectId(preferred);
+    }
+  }, [projectsWithSubtitles, activeProjectId, batchSelectedProjectId]);
+
+  const batchTargetProjects = useMemo(() => {
+    if (batchTargetScope === "single") {
+      return projectsWithSubtitles.filter(
+        (p) => p.id === batchSelectedProjectId
+      );
+    }
+    return projectsWithSubtitles;
+  }, [projectsWithSubtitles, batchTargetScope, batchSelectedProjectId]);
+
+  const batchTotalSegments = useMemo(() => {
+    return batchTargetProjects.reduce((sum, proj) => {
+      const count = proj.segments.filter((s) =>
+        batchOnlyTranslated
+          ? (s.translatedText || "").trim().length > 0
+          : (s.translatedText || s.originalText || "").trim().length > 0
+      ).length;
+      return sum + count;
+    }, 0);
+  }, [batchTargetProjects, batchOnlyTranslated]);
+
+  async function handleRunBatchTts() {
+    if (batchRunning || batchTargetProjects.length === 0) return;
+
+    batchStopRef.current = false;
+    setBatchRunning(true);
+    setBatchResults([]);
+
+    const queue = [...batchTargetProjects];
+    const results: Array<{
+      projectId: string;
+      title: string;
+      ok: boolean;
+      synthesizedCount?: number;
+      message: string;
+    }> = [];
+
+    for (let i = 0; i < queue.length; i++) {
+      if (batchStopRef.current) break;
+      const proj = queue[i];
+      setBatchProgress({
+        currentIndex: i + 1,
+        total: queue.length,
+        currentProjectId: proj.id,
+        currentTitle: proj.title,
+      });
+      onJobStarted?.();
+
+      try {
+        const { res, data } = await fetchJsonWithRetry<{
+          project?: ProjectRecord;
+          synthesizedCount?: number;
+          voiceOutput?: string;
+          error?: string;
+        }>("/api/voices/dub-project", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            projectId: proj.id,
+            speakingSpeed: settings.speakingSpeed,
+            audioOffsetMs: settings.audioOffsetMs,
+            timingSync: settings.timingSync,
+            overrideVoiceName: batchVoiceSelect,
+            ttsVoiceGender: settings.ttsVoiceGender,
+            onlyTranslated: batchOnlyTranslated,
+            ttsProvider: batchTtsProvider,
+          }),
+        });
+
+        if (!res.ok) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+
+        const count = data.synthesizedCount ?? 0;
+        results.push({
+          projectId: proj.id,
+          title: proj.title,
+          ok: true,
+          synthesizedCount: count,
+          message:
+            uiLang === "km"
+              ? `បានបង្កើតសំឡេងស៊ីគ្នា ${count} ឃ្លា (${data.voiceOutput || "Khmer_Voice.wav"})`
+              : `Synced ${count} segment(s) into ${data.voiceOutput || "Khmer_Voice.wav"}`,
+        });
+      } catch (err) {
+        results.push({
+          projectId: proj.id,
+          title: proj.title,
+          ok: false,
+          message:
+            err instanceof Error
+              ? err.message
+              : "Failed to generate audio track",
+        });
+      }
+
+      setBatchResults([...results]);
+      await onRefreshProjects?.();
+    }
+
+    setBatchProgress(null);
+    setBatchRunning(false);
+    await onRefreshProjects?.();
+  }
+
+  function handleStopBatchTts() {
+    batchStopRef.current = true;
+  }
 
   function update<K extends keyof EngineSettings>(
     key: K,
@@ -652,6 +837,25 @@ export function SettingsView({
 
             <div>
               <label className="block text-xs text-slate-400 mb-1">
+                TTS Voice Engine
+              </label>
+              <select
+                value={settings.ttsProvider || "gemini"}
+                onChange={(e) => {
+                  const nextProv = e.target.value as "gemini" | "free";
+                  update("ttsProvider", nextProv);
+                  setBatchTtsProvider(nextProv);
+                  setBatchVoiceSelect("auto");
+                }}
+                className="w-full rounded-xl border border-[#243B61] bg-[#15243D] px-3 py-2 text-xs text-white"
+              >
+                <option value="gemini">Gemini 3.8 Flash Lite TTS</option>
+                <option value="free">AI Voice (Free · Neural TTS, No API Key)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">
                 TTS Voice Preference
               </label>
               <select
@@ -869,6 +1073,373 @@ export function SettingsView({
           </p>
         </section>
       </div>
+
+      {/* BATCH TEXT-TO-SPEECH GENERATION (One-Click Synchronized Audio Tracks) */}
+      <section className="rounded-2xl border border-[#1E3252] bg-[#0D182C] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1E3252] pb-3">
+          <div className="flex items-center gap-2.5">
+            <AudioWaveform className="h-4 w-4 text-emerald-400 shrink-0" />
+            <div>
+              <h2 className="text-sm font-bold text-white">
+                {uiLang === "km"
+                  ? "បង្កើតសំឡេង AI ជាក្រុម (Batch Text-to-Speech)"
+                  : "Batch Text-to-Speech Generation"}
+              </h2>
+              <p className="text-[11px] text-slate-400">
+                {uiLang === "km"
+                  ? "បំប្លែងអត្ថបទចំណងជើងរងដែលបានបកប្រែទាំងអស់ ទៅជាឯកសារសំឡេងស៊ីគ្នាជាមួយវីដេអូដោយចុចតែម្តង។"
+                  : "Convert all translated subtitle segments across your projects into timing-synchronized audio tracks in one click."}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 text-[11px] text-slate-300 font-mono-num">
+            <span>
+              {batchTargetProjects.length}{" "}
+              {batchTargetProjects.length === 1 ? "Project" : "Projects"}
+            </span>
+            <span className="text-slate-600">·</span>
+            <span className="text-cyan-300">
+              {batchTotalSegments} Segments
+            </span>
+          </div>
+        </div>
+
+        {/* Options & One-Click Trigger */}
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">
+              {uiLang === "km" ? "វិសាលភាពគម្រោង" : "Target Projects"}
+            </label>
+            <select
+              value={batchTargetScope}
+              disabled={batchRunning}
+              onChange={(e) =>
+                setBatchTargetScope(
+                  e.target.value as "all_translated" | "single"
+                )
+              }
+              className="w-full rounded-xl border border-[#243B61] bg-[#15243D] px-3 py-2 text-xs text-white disabled:opacity-50"
+            >
+              <option value="all_translated">
+                {uiLang === "km"
+                  ? `គម្រោងទាំងអស់ដែលមានការបកប្រែ (${projectsWithSubtitles.length})`
+                  : `All Projects with Subtitles (${projectsWithSubtitles.length})`}
+              </option>
+              <option value="single">
+                {uiLang === "km"
+                  ? "ជ្រើសរើសគម្រោងមួយ"
+                  : "Selected Single Project"}
+              </option>
+            </select>
+          </div>
+
+          {batchTargetScope === "single" ? (
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">
+                {uiLang === "km" ? "ជ្រើសគម្រោង" : "Project"}
+              </label>
+              <select
+                value={batchSelectedProjectId}
+                disabled={batchRunning || projectsWithSubtitles.length === 0}
+                onChange={(e) => setBatchSelectedProjectId(e.target.value)}
+                className="w-full rounded-xl border border-[#243B61] bg-[#15243D] px-3 py-2 text-xs text-white disabled:opacity-50"
+              >
+                {projectsWithSubtitles.length === 0 ? (
+                  <option value="">No translated projects</option>
+                ) : (
+                  projectsWithSubtitles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title} ({p.segments.length} segs)
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+          ) : (
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">
+                {uiLang === "km"
+                  ? "ការកំណត់ Timing Sync សកម្ម"
+                  : "Active Timing Sync"}
+              </label>
+              <div className="flex h-[34px] items-center rounded-xl border border-[#243B61] bg-[#15243D] px-3 font-mono-num text-xs text-cyan-200">
+                {settings.speakingSpeed}x ·{" "}
+                {settings.timingSync === "match_subtitle"
+                  ? "Match Subtitle"
+                  : settings.timingSync === "manual"
+                  ? "Manual"
+                  : "Auto Match"}{" "}
+                · {settings.audioOffsetMs >= 0 ? "+" : ""}
+                {settings.audioOffsetMs}ms
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">
+              {uiLang === "km" ? "ប្រព័ន្ធសំឡេង & AI Voice" : "TTS Engine & Voice"}
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={batchTtsProvider}
+                disabled={batchRunning}
+                onChange={(e) => {
+                  const next = e.target.value as "gemini" | "free";
+                  setBatchTtsProvider(next);
+                  setBatchVoiceSelect("auto");
+                }}
+                className="w-full rounded-xl border border-[#243B61] bg-[#15243D] px-2.5 py-2 text-xs text-white disabled:opacity-50"
+              >
+                <option value="gemini">Gemini TTS</option>
+                <option value="free">AI Voice (Free)</option>
+              </select>
+              <select
+                value={batchVoiceSelect}
+                disabled={batchRunning}
+                onChange={(e) => setBatchVoiceSelect(e.target.value)}
+                className="w-full rounded-xl border border-[#243B61] bg-[#15243D] px-2.5 py-2 text-xs text-white disabled:opacity-50"
+              >
+                <option value="auto">
+                  Auto ({settings.ttsVoiceGender})
+                </option>
+                {(batchTtsProvider === "free"
+                  ? FREE_VOICE_CATALOG
+                  : VOICE_CATALOG
+                ).map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <label className="inline-flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={batchOnlyTranslated}
+              disabled={batchRunning}
+              onChange={(e) => setBatchOnlyTranslated(e.target.checked)}
+              className="h-4 w-4 rounded accent-emerald-400"
+            />
+            <span>
+              {uiLang === "km"
+                ? "បង្កើតសំឡេងតែឃ្លាដែលបានបកប្រែរួច (Only Translated Segments)"
+                : "Convert only translated subtitle segments (skip untranslated lines)"}
+            </span>
+          </label>
+
+          <div className="flex items-center gap-2">
+            {batchRunning ? (
+              <button
+                type="button"
+                onClick={handleStopBatchTts}
+                className="inline-flex min-h-[38px] items-center gap-2 whitespace-nowrap shrink-0 rounded-xl border border-rose-500/50 bg-rose-500/15 px-4 py-1.5 text-xs font-bold text-rose-200 hover:bg-rose-500/25"
+              >
+                <Square className="h-3.5 w-3.5" />
+                <span>
+                  {uiLang === "km" ? "បញ្ឈប់ដំណើរការ" : "Stop Batch"}
+                </span>
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={handleRunBatchTts}
+              disabled={batchRunning || batchTargetProjects.length === 0}
+              className="inline-flex min-h-[38px] items-center gap-2 whitespace-nowrap shrink-0 rounded-xl bg-emerald-500 px-4 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {batchRunning ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {batchRunning
+                  ? uiLang === "km"
+                    ? "កំពុងបង្កើតសំឡេង..."
+                    : "Generating Synced Tracks..."
+                  : uiLang === "km"
+                  ? "បង្កើតសំឡេងស៊ីគ្នាទាំងអស់ (១ ចុច)"
+                  : "Generate Synced Audio Tracks (One Click)"}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Live Batch Progress */}
+        {batchProgress && (
+          <div className="rounded-xl border border-cyan-500/30 bg-[#0A1426] p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 font-semibold text-cyan-200">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-400" />
+                <span className="truncate max-w-[340px]">
+                  {batchProgress.currentTitle}
+                </span>
+              </div>
+              <span className="font-mono-num text-[11px] text-slate-300">
+                Project {batchProgress.currentIndex} / {batchProgress.total}
+                {(() => {
+                  const activeProj = projects.find(
+                    (p) => p.id === batchProgress.currentProjectId
+                  );
+                  return activeProj ? ` · ${activeProj.progress}% (${activeProj.status})` : "";
+                })()}
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#15243D]">
+              <div
+                className="h-full bg-emerald-400 transition-all duration-300"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.round(
+                      ((batchProgress.currentIndex - 1) /
+                        Math.max(1, batchProgress.total)) *
+                        100 +
+                        ((projects.find(
+                          (p) => p.id === batchProgress.currentProjectId
+                        )?.progress || 10) /
+                          Math.max(1, batchProgress.total))
+                    )
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Empty state or Project Tracks List */}
+        {projectsWithSubtitles.length === 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-[#243B61] bg-[#091221] p-4">
+            <div className="text-xs text-slate-400">
+              {uiLang === "km"
+                ? "មិនទាន់មានគម្រោងដែលមានចំណងជើងរងបកប្រែរួចនៅឡើយទេ។ សូមទាញយក SRT និងបកប្រែជាមុនសិន។"
+                : "No projects with translated subtitle segments yet. Transcribe and translate a video first to unlock one-click batch voice generation."}
+            </div>
+            {onOpenStudioTab && (
+              <button
+                type="button"
+                onClick={() => onOpenStudioTab("translate")}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-xl border border-[#243B61] bg-[#15243D] px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:border-cyan-400/60"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>
+                  {uiLang === "km" ? "ទៅកាន់ AI ស្ទូឌីយោ" : "Open AI Studio"}
+                </span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="divide-y divide-[#1E3252] rounded-xl border border-[#1E3252] bg-[#091221]">
+            {batchTargetProjects.map((proj) => {
+              const translatedCount = proj.segments.filter(
+                (s) => (s.translatedText || "").trim().length > 0
+              ).length;
+              const runOutcome = batchResults.find(
+                (r) => r.projectId === proj.id
+              );
+              const isCurrent =
+                batchProgress?.currentProjectId === proj.id && batchRunning;
+              const wavPreviewUrl = proj.files.khmerVoice
+                ? `/api/projects/${encodeURIComponent(
+                    proj.id
+                  )}/files/${encodeURIComponent(
+                    proj.files.khmerVoice
+                  )}?v=${encodeURIComponent(proj.updatedAt)}`
+                : null;
+              const wavExportUrl = proj.files.khmerVoice
+                ? `/api/projects/${encodeURIComponent(
+                    proj.id
+                  )}/voice-track/export?format=wav`
+                : null;
+              const mp3ExportUrl = proj.files.khmerVoice
+                ? `/api/projects/${encodeURIComponent(
+                    proj.id
+                  )}/voice-track/export?format=mp3`
+                : null;
+
+              return (
+                <div
+                  key={proj.id}
+                  className="p-3.5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate text-xs font-semibold text-white">
+                        {proj.title}
+                      </span>
+                      <span className="font-mono-num text-[11px] text-slate-400">
+                        {translatedCount}/{proj.segments.length} translated
+                      </span>
+                      {isCurrent && (
+                        <span className="font-mono-num text-[11px] font-semibold text-cyan-300">
+                          {proj.status} {proj.progress}%
+                        </span>
+                      )}
+                    </div>
+                    {runOutcome ? (
+                      <p
+                        className={`text-[11px] ${
+                          runOutcome.ok ? "text-emerald-300" : "text-rose-300"
+                        }`}
+                      >
+                        {runOutcome.message}
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-slate-400">
+                        {proj.files.khmerVoice
+                          ? `Synced track ready: ${proj.files.khmerVoice} (WAV / MP3)`
+                          : "Ready for one-click synchronized TTS synthesis"}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {wavPreviewUrl && wavExportUrl && mp3ExportUrl && (
+                      <>
+                        <audio
+                          key={wavPreviewUrl}
+                          controls
+                          preload="none"
+                          src={wavPreviewUrl}
+                          className="h-8 w-48 sm:w-52"
+                        />
+                        <a
+                          href={wavExportUrl}
+                          className="inline-flex min-h-[32px] items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border border-[#243B61] bg-[#15243D] px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:border-cyan-400/60"
+                        >
+                          <Download className="h-3 w-3" />
+                          <span>WAV</span>
+                        </a>
+                        <a
+                          href={mp3ExportUrl}
+                          className="inline-flex min-h-[32px] items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                        >
+                          <Download className="h-3 w-3" />
+                          <span>MP3</span>
+                        </a>
+                      </>
+                    )}
+                    {onOpenStudioTab && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenStudioTab("voice", proj.id)}
+                        className="inline-flex min-h-[32px] items-center gap-1 whitespace-nowrap shrink-0 rounded-lg border border-[#243B61] bg-[#15243D] px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:border-cyan-400/60"
+                      >
+                        <span>Studio</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       {/* PHASE 12: API & PROVIDER MANAGEMENT CENTER (Server-Side Managed Secrets) */}
       <section className="rounded-2xl border border-[#1E3252] bg-[#0D182C] p-5 space-y-4">
