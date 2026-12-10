@@ -127,10 +127,7 @@ export function SettingsView({
     message: string;
   } | null>(null);
 
-  // Batch Text-to-Speech generation state
-  const [batchTtsProvider, setBatchTtsProvider] = useState<"gemini" | "free">(
-    settings.ttsProvider || "gemini"
-  );
+  // Batch Text-to-Speech generation state (reads TTS engine & timing from EngineSettings)
   const [batchVoiceSelect, setBatchVoiceSelect] = useState<string>("auto");
   const [batchTargetScope, setBatchTargetScope] = useState<
     "all_translated" | "single"
@@ -266,7 +263,7 @@ export function SettingsView({
             overrideVoiceName: batchVoiceSelect,
             ttsVoiceGender: settings.ttsVoiceGender,
             onlyTranslated: batchOnlyTranslated,
-            ttsProvider: batchTtsProvider,
+            ttsProvider: settings.ttsProvider || "gemini",
           }),
         });
 
@@ -330,7 +327,18 @@ export function SettingsView({
   async function handleTestConnection() {
     setTestingKey(true);
     setTestResult(null);
+    setPoolFeedback(null);
     try {
+      const hasDrafts = Object.values(draftKeys).some((v) => v.trim().length > 0);
+      if (hasDrafts) {
+        await handleSaveKeyPool();
+      }
+
+      if ((keyPool?.configuredCount ?? 0) > 0 || hasDrafts) {
+        await handleTestPool();
+        return;
+      }
+
       const { res, data } = await fetchJsonWithRetry<{
         ok?: boolean;
         model?: string;
@@ -844,7 +852,6 @@ export function SettingsView({
                 onChange={(e) => {
                   const nextProv = e.target.value as "gemini" | "free";
                   update("ttsProvider", nextProv);
-                  setBatchTtsProvider(nextProv);
                   setBatchVoiceSelect("auto");
                 }}
                 className="w-full rounded-xl border border-[#243B61] bg-[#15243D] px-3 py-2 text-xs text-white"
@@ -1178,41 +1185,36 @@ export function SettingsView({
 
           <div>
             <label className="block text-xs text-slate-400 mb-1">
-              {uiLang === "km" ? "ប្រព័ន្ធសំឡេង & AI Voice" : "TTS Engine & Voice"}
+              {uiLang === "km"
+                ? `សំឡេង AI (${
+                    (settings.ttsProvider || "gemini") === "free"
+                      ? "AI Voice Free"
+                      : "Gemini TTS"
+                  })`
+                : `Voice Character (${
+                    (settings.ttsProvider || "gemini") === "free"
+                      ? "AI Voice Free"
+                      : "Gemini TTS"
+                  })`}
             </label>
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                value={batchTtsProvider}
-                disabled={batchRunning}
-                onChange={(e) => {
-                  const next = e.target.value as "gemini" | "free";
-                  setBatchTtsProvider(next);
-                  setBatchVoiceSelect("auto");
-                }}
-                className="w-full rounded-xl border border-[#243B61] bg-[#15243D] px-2.5 py-2 text-xs text-white disabled:opacity-50"
-              >
-                <option value="gemini">Gemini TTS</option>
-                <option value="free">AI Voice (Free)</option>
-              </select>
-              <select
-                value={batchVoiceSelect}
-                disabled={batchRunning}
-                onChange={(e) => setBatchVoiceSelect(e.target.value)}
-                className="w-full rounded-xl border border-[#243B61] bg-[#15243D] px-2.5 py-2 text-xs text-white disabled:opacity-50"
-              >
-                <option value="auto">
-                  Auto ({settings.ttsVoiceGender})
+            <select
+              value={batchVoiceSelect}
+              disabled={batchRunning}
+              onChange={(e) => setBatchVoiceSelect(e.target.value)}
+              className="w-full rounded-xl border border-[#243B61] bg-[#15243D] px-3 py-2 text-xs text-white disabled:opacity-50"
+            >
+              <option value="auto">
+                Auto ({settings.ttsVoiceGender})
+              </option>
+              {((settings.ttsProvider || "gemini") === "free"
+                ? FREE_VOICE_CATALOG
+                : VOICE_CATALOG
+              ).map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
                 </option>
-                {(batchTtsProvider === "free"
-                  ? FREE_VOICE_CATALOG
-                  : VOICE_CATALOG
-                ).map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+              ))}
+            </select>
           </div>
         </div>
 
@@ -1489,9 +1491,11 @@ export function SettingsView({
           </div>
 
           <div className="rounded-xl border border-[#1E3252] bg-[#15243D] p-3.5">
-            <p className="text-slate-400">Khmer TTS Provider</p>
+            <p className="text-slate-400">Active Khmer TTS Engine</p>
             <p className="mt-1 font-semibold text-cyan-200">
-              Gemini 3.8 Flash Lite TTS (Khmer Verified)
+              {(settings.ttsProvider || "gemini") === "free"
+                ? "AI Voice (Free · Neural & Standard TTS)"
+                : "Gemini 3.8 Flash Lite TTS"}
             </p>
           </div>
 
@@ -1544,20 +1548,6 @@ export function SettingsView({
               >
                 <ClipboardPaste className="h-3.5 w-3.5 text-cyan-300" />
                 <span>Bulk Paste (10)</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void handleTestPool()}
-                disabled={testingPoolSlot !== null}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
-              >
-                {testingPoolSlot === "all" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                )}
-                <span>Test All Keys</span>
               </button>
 
               <button

@@ -45,6 +45,7 @@ interface AiStudioViewProps {
   onSelectProject: (id: string) => void;
   onUpdateProject: (proj: ProjectRecord) => void;
   settings: EngineSettings;
+  onChangeSettings?: (next: EngineSettings) => void;
   onGoToProjects: () => void;
   onJobStarted?: () => void;
   driveAccessToken?: string | null;
@@ -69,6 +70,7 @@ export function AiStudioView({
   onSelectProject,
   onUpdateProject,
   settings,
+  onChangeSettings,
   onGoToProjects,
   onJobStarted,
   driveAccessToken = null,
@@ -110,24 +112,25 @@ export function AiStudioView({
   // Subtitle saving indicator
   const [subSaved, setSubSaved] = useState(false);
 
-  // Quick AI Voice (Text-to-Speech + Timing Sync) controls inside Video Dubbing tab
-  const [ttsProvider, setTtsProvider] = useState<"gemini" | "free">(
-    settings.ttsProvider || "gemini"
-  );
+  // Quick AI Voice (Text-to-Speech + Timing Sync) synchronized with EngineSettings
+  const ttsProvider: "gemini" | "free" = settings.ttsProvider || "gemini";
+  const aiTimingSync: "auto" | "match_subtitle" | "manual" =
+    settings.timingSync || "auto";
   const [aiVoiceSelect, setAiVoiceSelect] = useState<string>("auto");
-  const [aiTimingSync, setAiTimingSync] = useState<
-    "auto" | "match_subtitle" | "manual"
-  >(settings.timingSync || "auto");
   const [exportingAudioKey, setExportingAudioKey] = useState<string | null>(
     null
   );
 
   function switchTtsProvider(next: "gemini" | "free") {
-    setTtsProvider(next);
+    onChangeSettings?.({ ...settings, ttsProvider: next });
     setAiVoiceSelect("auto");
     setSelectedVoice(
       next === "free" ? "km-KH-SreymomNeural" : "Kore"
     );
+  }
+
+  function updateTimingSync(next: "auto" | "match_subtitle" | "manual") {
+    onChangeSettings?.({ ...settings, timingSync: next });
   }
 
   const activeVoiceCatalog =
@@ -779,17 +782,23 @@ export function AiStudioView({
                           },
                           ttsProvider === "free"
                             ? uiLang === "km"
-                              ? "បានបង្កើតសំឡេង AI Voice (Free) រួចរាល់"
+                              ? "បានបង្កើតសំឡេង AI Voice (Free) ស៊ីគ្នានឹងវីដេអូរួចរាល់!"
                               : "AI Voice (Free) synthesized!"
                             : uiLang === "km"
-                              ? "បានបង្កើតសំឡេង AI Voice រួចរាល់"
+                              ? "បានបង្កើតសំឡេង AI Voice ស៊ីគ្នានឹងវីដេអូរួចរាល់!"
                               : "AI Voice (Khmer_Voice.wav) synthesized"
                         )
                       }
-                      className="min-h-[40px] rounded-xl border border-[#243B61] bg-[#15243D] px-3 py-2 text-xs font-semibold text-cyan-200 hover:border-cyan-400/50 disabled:opacity-50 whitespace-nowrap"
+                      className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50 whitespace-nowrap tabular-nums ${
+                        ttsProvider === "free"
+                          ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                          : "border-cyan-400/40 bg-[#15243D] text-cyan-200 hover:border-cyan-400/70"
+                      }`}
                     >
                       {busyAction === "dub-voice"
-                        ? "Generating Voice..."
+                        ? uiLang === "km"
+                          ? `កំពុងបង្កើត (${activeProject.progress}%)...`
+                          : `Voice (${activeProject.progress}%)...`
                         : ttsProvider === "free"
                           ? "3. AI Voice (Free)"
                           : "3. AI Voice"}
@@ -890,7 +899,7 @@ export function AiStudioView({
                           id="ai-timing-select"
                           value={aiTimingSync}
                           onChange={(e) =>
-                            setAiTimingSync(
+                            updateTimingSync(
                               e.target.value as "auto" | "match_subtitle" | "manual"
                             )
                           }
@@ -914,59 +923,6 @@ export function AiStudioView({
                         </select>
                       </div>
                     </div>
-
-                    <button
-                      type="button"
-                      disabled={
-                        busyAction !== null || activeProject.segments.length === 0
-                      }
-                      onClick={() =>
-                        runApiStep(
-                          "dub-voice",
-                          "/api/voices/dub-project",
-                          {
-                            projectId: activeProject.id,
-                            speakingSpeed: settings.speakingSpeed,
-                            audioOffsetMs: settings.audioOffsetMs,
-                            timingSync: aiTimingSync,
-                            overrideVoiceName: aiVoiceSelect,
-                            ttsVoiceGender: settings.ttsVoiceGender,
-                            ttsProvider,
-                          },
-                          ttsProvider === "free"
-                            ? uiLang === "km"
-                              ? "បានបង្កើតសំឡេង AI Voice (Free) ស៊ីគ្នានឹងវីដេអូរួចរាល់!"
-                              : "Timing-synced AI Voice (Free) generated!"
-                            : uiLang === "km"
-                              ? "បានបង្កើតសំឡេង AI Voice ស៊ីគ្នានឹងវីដេអូរួចរាល់!"
-                              : "Timing-synced AI Voice generated!"
-                        )
-                      }
-                      className={`flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold transition-colors disabled:opacity-45 whitespace-nowrap ${
-                        ttsProvider === "free"
-                          ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30"
-                          : "border-cyan-400/50 bg-cyan-500/20 text-cyan-100 hover:bg-cyan-500/30"
-                      }`}
-                    >
-                      {busyAction === "dub-voice" ? (
-                        <Loader2 className="h-4 w-4 animate-spin shrink-0" />
-                      ) : (
-                        <Volume2 className="h-4 w-4 shrink-0" />
-                      )}
-                      <span className="truncate tabular-nums">
-                        {busyAction === "dub-voice"
-                          ? uiLang === "km"
-                            ? `កំពុងបង្កើតសំឡេង (${activeProject.progress}%)...`
-                            : `Generating Voice (${activeProject.progress}%)...`
-                          : ttsProvider === "free"
-                            ? uiLang === "km"
-                              ? "AI Voice (Free) · បង្កើតសំឡេងឥតគិតថ្លៃ (រក្សា Timing)"
-                              : "AI Voice (Free) · Generate Free Speech (Timing Sync)"
-                            : uiLang === "km"
-                              ? "AI Voice · បង្កើតសំឡេងថ្មី (TTS · រក្សា Timing)"
-                              : "AI Voice · Generate Speech (Timing Sync)"}
-                      </span>
-                    </button>
 
                     <p className="text-[11px] leading-relaxed text-slate-400">
                       {ttsProvider === "free"
@@ -1788,7 +1744,7 @@ export function AiStudioView({
                       }}
                       className="rounded-lg border border-[#243B61] bg-[#070E1B] px-2.5 py-1.5 text-xs text-cyan-200"
                     >
-                      {VOICE_CATALOG.map((v) => (
+                      {activeVoiceCatalog.map((v) => (
                         <option key={v.id} value={v.id}>
                           {v.name}
                         </option>

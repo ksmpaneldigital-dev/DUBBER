@@ -125,14 +125,6 @@ export function HomeDashboard({
                 <span>{uiLang === "km" ? "Google Drive / Picker" : "Import from Drive"}</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => onNavigate("projects")}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#263E63] bg-[#15243D] px-4 py-2.5 text-sm font-semibold text-cyan-200 transition-colors hover:border-cyan-400/50 hover:text-white whitespace-nowrap"
-            >
-              <span>{copy.processingQueue}</span>
-              <ArrowRight className="h-4 w-4" />
-            </button>
           </div>
         </div>
       </section>

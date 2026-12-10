@@ -235,19 +235,6 @@ export function NavShell({
         </nav>
 
         <div className="space-y-2.5">
-          {onOpenDriveModal && (
-            <button
-              type="button"
-              onClick={onOpenDriveModal}
-              className="flex w-full items-center gap-2.5 rounded-xl border border-[#1E3252] bg-[#0D182C] px-3.5 py-2.5 text-xs font-semibold text-cyan-200 transition-colors hover:border-cyan-400/40 hover:bg-[#15243D]"
-            >
-              <HardDrive className="h-4 w-4 text-cyan-400 shrink-0" />
-              <span className="truncate">
-                {uiLang === "km" ? "Google Drive / Picker" : "Drive & Picker"}
-              </span>
-            </button>
-          )}
-
           <div className="rounded-xl border border-[#1E3252] bg-[#0D182C] p-3.5 text-xs text-slate-400">
             <p className="font-semibold text-slate-200">SR DUBBER Engine</p>
             <p className="mt-1 leading-relaxed text-[11px]">

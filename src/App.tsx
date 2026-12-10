@@ -763,6 +763,7 @@ export default function App() {
                 });
               }}
               settings={settings}
+              onChangeSettings={setSettings}
               onGoToProjects={() => setActiveTab("projects")}
               onJobStarted={() => setStudioJobWatch(true)}
               driveAccessToken={driveAccessToken}
