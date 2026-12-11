@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Download, FileText, Play, Search } from "lucide-react";
 import { formatBytes, formatDuration } from "../i18n/strings";
-import { ProjectRecord, StudioSubTab, UiLang } from "../types";
+import { ProcessingStatus, ProjectRecord, StudioSubTab, UiLang } from "../types";
 import { fetchJsonWithRetry } from "../utils/safeFetchJson";
 
 interface HistoryViewProps {
@@ -16,14 +16,41 @@ export function HistoryView({
   onOpenProject,
 }: HistoryViewProps) {
   const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "processing" | "completed" | "failed"
+  >("all");
   const [logText, setLogText] = useState<{ title: string; content: string } | null>(
     null
   );
 
+  function matchesStatusFilter(
+    status: ProcessingStatus,
+    filter: "all" | "processing" | "completed" | "failed"
+  ) {
+    if (filter === "all") return true;
+    if (filter === "completed") return status === "Completed";
+    if (filter === "failed") return status === "Failed" || status === "Cancelled";
+    return status !== "Completed" && status !== "Failed" && status !== "Cancelled";
+  }
+
+  const filterCounts = useMemo(
+    () => ({
+      all: projects.length,
+      processing: projects.filter((p) =>
+        matchesStatusFilter(p.status, "processing")
+      ).length,
+      completed: projects.filter((p) =>
+        matchesStatusFilter(p.status, "completed")
+      ).length,
+      failed: projects.filter((p) => matchesStatusFilter(p.status, "failed"))
+        .length,
+    }),
+    [projects]
+  );
+
   const filtered = useMemo(() => {
     return projects.filter((p) => {
-      if (statusFilter !== "all" && p.status !== statusFilter) return false;
+      if (!matchesStatusFilter(p.status, statusFilter)) return false;
       if (!query.trim()) return true;
       return p.title.toLowerCase().includes(query.toLowerCase());
     });
@@ -73,19 +100,65 @@ export function HistoryView({
               className="rounded-xl border border-[#243B61] bg-[#15243D] py-2 pl-8 pr-3 text-xs text-white focus:border-cyan-400 focus:outline-none"
             />
           </div>
-
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-xl border border-[#243B61] bg-[#15243D] px-3 py-2 text-xs text-white"
-          >
-            <option value="all">All Statuses</option>
-            <option value="Completed">Completed</option>
-            <option value="Failed">Failed</option>
-            <option value="Waiting">Waiting</option>
-            <option value="Cancelled">Cancelled</option>
-          </select>
         </div>
+      </div>
+
+      {/* Status Filtering Tabs */}
+      <div
+        role="tablist"
+        aria-label={uiLang === "km" ? "ត្រងប្រវត្តិតាមស្ថានភាព" : "Filter history by status"}
+        className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#1E3252] bg-[#0D182C] p-2.5"
+      >
+        {(
+          [
+            {
+              id: "all" as const,
+              label: uiLang === "km" ? "ទាំងអស់" : "All",
+              count: filterCounts.all,
+              activeClass: "border-cyan-400/50 bg-[#15243D] text-cyan-200",
+            },
+            {
+              id: "processing" as const,
+              label: uiLang === "km" ? "កំពុងដំណើរការ" : "Processing",
+              count: filterCounts.processing,
+              activeClass: "border-cyan-400/50 bg-cyan-500/15 text-cyan-200",
+            },
+            {
+              id: "completed" as const,
+              label: uiLang === "km" ? "បានបញ្ចប់" : "Completed",
+              count: filterCounts.completed,
+              activeClass:
+                "border-emerald-400/50 bg-emerald-500/15 text-emerald-200",
+            },
+            {
+              id: "failed" as const,
+              label: uiLang === "km" ? "បរាជ័យ" : "Failed",
+              count: filterCounts.failed,
+              activeClass: "border-rose-400/50 bg-rose-500/15 text-rose-200",
+            },
+          ]
+        ).map((tab) => {
+          const active = statusFilter === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setStatusFilter(tab.id)}
+              className={`inline-flex min-h-[36px] items-center gap-2 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                active
+                  ? tab.activeClass
+                  : "border-transparent text-slate-300 hover:bg-[#15243D]/70 hover:text-white"
+              }`}
+            >
+              <span>{tab.label}</span>
+              <span className="font-mono-num text-[11px] opacity-85">
+                ({tab.count})
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {filtered.length === 0 ? (

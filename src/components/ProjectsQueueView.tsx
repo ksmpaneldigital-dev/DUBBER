@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { formatBytes, formatDuration } from "../i18n/strings";
 import { exportProjectFileToDrive } from "../services/googleDrive";
-import { ProjectRecord, StudioSubTab, UiLang } from "../types";
+import { ProcessingStatus, ProjectRecord, StudioSubTab, UiLang } from "../types";
 import { fetchJsonWithRetry } from "../utils/safeFetchJson";
 import { GoogleSignInButton } from "./GoogleSignInButton";
 
@@ -86,6 +86,9 @@ export function ProjectsQueueView({
     filename: string;
   } | null>(null);
   const [driveUploading, setDriveUploading] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "processing" | "completed" | "failed"
+  >("all");
   const [driveFeedback, setDriveFeedback] = useState<{
     ok: boolean;
     message: string;
@@ -94,6 +97,36 @@ export function ProjectsQueueView({
 
   const failedCount = projects.filter((p) => p.status === "Failed").length;
   const waitingCount = projects.filter((p) => p.status === "Waiting").length;
+
+  function matchesStatusFilter(
+    status: ProcessingStatus,
+    filter: "all" | "processing" | "completed" | "failed"
+  ) {
+    if (filter === "all") return true;
+    if (filter === "completed") return status === "Completed";
+    if (filter === "failed") return status === "Failed" || status === "Cancelled";
+    return status !== "Completed" && status !== "Failed" && status !== "Cancelled";
+  }
+
+  const filterCounts = useMemo(
+    () => ({
+      all: projects.length,
+      processing: projects.filter((p) =>
+        matchesStatusFilter(p.status, "processing")
+      ).length,
+      completed: projects.filter((p) =>
+        matchesStatusFilter(p.status, "completed")
+      ).length,
+      failed: projects.filter((p) => matchesStatusFilter(p.status, "failed"))
+        .length,
+    }),
+    [projects]
+  );
+
+  const filteredProjects = useMemo(
+    () => projects.filter((p) => matchesStatusFilter(p.status, statusFilter)),
+    [projects, statusFilter]
+  );
 
   async function handleViewLog(proj: ProjectRecord) {
     try {
@@ -369,9 +402,86 @@ export function ProjectsQueueView({
         </div>
       )}
 
+      {/* Status Filtering Tabs */}
+      {projects.length > 0 && (
+        <div
+          role="tablist"
+          aria-label={uiLang === "km" ? "ត្រងតាមស្ថានភាពគម្រោង" : "Filter projects by status"}
+          className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#1E3252] bg-[#0D182C] p-2.5"
+        >
+          {(
+            [
+              {
+                id: "all" as const,
+                label: uiLang === "km" ? "ទាំងអស់" : "All",
+                count: filterCounts.all,
+                activeClass: "border-cyan-400/50 bg-[#15243D] text-cyan-200",
+              },
+              {
+                id: "processing" as const,
+                label: uiLang === "km" ? "កំពុងដំណើរការ" : "Processing",
+                count: filterCounts.processing,
+                activeClass: "border-cyan-400/50 bg-cyan-500/15 text-cyan-200",
+              },
+              {
+                id: "completed" as const,
+                label: uiLang === "km" ? "បានបញ្ចប់" : "Completed",
+                count: filterCounts.completed,
+                activeClass:
+                  "border-emerald-400/50 bg-emerald-500/15 text-emerald-200",
+              },
+              {
+                id: "failed" as const,
+                label: uiLang === "km" ? "បរាជ័យ" : "Failed",
+                count: filterCounts.failed,
+                activeClass: "border-rose-400/50 bg-rose-500/15 text-rose-200",
+              },
+            ]
+          ).map((tab) => {
+            const active = statusFilter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setStatusFilter(tab.id)}
+                className={`inline-flex min-h-[36px] items-center gap-2 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  active
+                    ? tab.activeClass
+                    : "border-transparent text-slate-300 hover:bg-[#15243D]/70 hover:text-white"
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span className="font-mono-num text-[11px] opacity-85">
+                  ({tab.count})
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Video Queue Cards */}
       <div className="space-y-3.5">
-        {projects.map((proj, index) => {
+        {projects.length > 0 && filteredProjects.length === 0 ? (
+          <div className="rounded-2xl border border-[#1E3252] bg-[#0D182C] p-10 text-center space-y-3">
+            <p className="text-xs text-slate-400">
+              {uiLang === "km"
+                ? "មិនមានគម្រោងនៅក្នុងស្ថានភាពនេះទេ។"
+                : "No projects match this status filter."}
+            </p>
+            <button
+              type="button"
+              onClick={() => setStatusFilter("all")}
+              className="inline-flex min-h-[36px] items-center rounded-xl border border-[#243B61] bg-[#15243D] px-4 py-1.5 text-xs font-semibold text-cyan-200 hover:border-cyan-400/50"
+            >
+              {uiLang === "km" ? "បង្ហាញគម្រោងទាំងអស់" : "Show All Projects"}
+            </button>
+          </div>
+        ) : (
+          filteredProjects.map((proj) => {
+          const fullIndex = projects.findIndex((p) => p.id === proj.id);
           const isSelected = proj.id === activeProjectId;
           const isActiveProcessing =
             proj.status !== "Waiting" &&
@@ -488,7 +598,7 @@ export function ProjectsQueueView({
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    disabled={index === 0}
+                    disabled={fullIndex <= 0}
                     onClick={() => onReorder(proj.id, "up")}
                     aria-label="Move up"
                     className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#1E3252] bg-[#15243D] text-slate-300 hover:border-cyan-400/50 disabled:opacity-35"
@@ -497,7 +607,7 @@ export function ProjectsQueueView({
                   </button>
                   <button
                     type="button"
-                    disabled={index === projects.length - 1}
+                    disabled={fullIndex < 0 || fullIndex === projects.length - 1}
                     onClick={() => onReorder(proj.id, "down")}
                     aria-label="Move down"
                     className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#1E3252] bg-[#15243D] text-slate-300 hover:border-cyan-400/50 disabled:opacity-35"
@@ -668,7 +778,8 @@ export function ProjectsQueueView({
               )}
             </div>
           );
-        })}
+        })
+        )}
       </div>
 
       {/* Explicit Confirmation Modal for Saving Project Deliverable to Google Drive */}
