@@ -96,7 +96,7 @@ export function HomeDashboard({
           <div className="space-y-2">
             <div className="flex items-center gap-2.5 text-xs font-semibold text-cyan-400">
               <Clapperboard className="h-4 w-4" />
-              <span>KIKSMA AI VIDEO STUDIO</span>
+              <span>PRO DUBBER</span>
             </div>
             <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
               {copy.welcomeTitle}

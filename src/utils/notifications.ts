@@ -90,7 +90,7 @@ export function sendBrowserJobNotification(params: {
   }
 }
 
-const DEFAULT_DOCUMENT_TITLE = "KIKSMA AI VIDEO STUDIO";
+const DEFAULT_DOCUMENT_TITLE = "PRO DUBBER";
 
 export function setBackgroundTabAlertTitle(
   projectTitle: string,
@@ -99,7 +99,7 @@ export function setBackgroundTabAlertTitle(
   if (typeof document === "undefined") return;
   if (!document.hidden) return;
   const prefix = status === "Completed" ? "✓ Completed" : "✕ Failed";
-  document.title = `${prefix}: ${projectTitle} — KIKSMA AI`;
+  document.title = `${prefix}: ${projectTitle} — PRO DUBBER`;
 }
 
 export function restoreDocumentTitle() {

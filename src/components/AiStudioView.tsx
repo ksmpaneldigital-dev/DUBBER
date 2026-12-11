@@ -1615,7 +1615,7 @@ export function AiStudioView({
                     onClick={() =>
                       void downloadBase64AudioAsFormat(
                         generatedAudioB64,
-                        `kiksma_voice_${selectedVoice.toLowerCase()}`,
+                        `produbber_voice_${selectedVoice.toLowerCase()}`,
                         "wav"
                       )
                     }
@@ -1630,7 +1630,7 @@ export function AiStudioView({
                     onClick={() =>
                       void downloadBase64AudioAsFormat(
                         generatedAudioB64,
-                        `kiksma_voice_${selectedVoice.toLowerCase()}`,
+                        `produbber_voice_${selectedVoice.toLowerCase()}`,
                         "mp3"
                       )
                     }

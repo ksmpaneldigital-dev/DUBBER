@@ -83,7 +83,7 @@ export function NavShell({
               <Clapperboard className="h-4 w-4" />
             </span>
             <span className="text-sm font-bold tracking-tight text-white sm:text-base">
-              KIKSMA AI VIDEO STUDIO
+              PRO DUBBER
             </span>
           </button>
 
